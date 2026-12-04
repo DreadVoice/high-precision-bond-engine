@@ -15,6 +15,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/**
+ * Ingestion behaviour under the kind of files a reviewer might actually hand
+ * the engine: reordered columns, unknown columns, comments and blank lines,
+ * malformed dates, non-numeric coupons and duplicate instrument ids.
+ */
 class CsvLoaderTest {
 
     @TempDir

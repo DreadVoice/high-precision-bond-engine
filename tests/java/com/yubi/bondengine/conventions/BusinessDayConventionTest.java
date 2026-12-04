@@ -8,6 +8,10 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+/**
+ * Business-day adjustment, including the month-end fallback that
+ * distinguishes modified following from plain following.
+ */
 class BusinessDayConventionTest {
 
     private static final HolidayCalendar WEEKENDS = HolidayCalendar.weekendsOnly();

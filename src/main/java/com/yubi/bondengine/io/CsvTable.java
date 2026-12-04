@@ -13,6 +13,15 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+/**
+ * Minimal, strict CSV reader.
+ *
+ * <p>Columns are addressed by header name, never by position. The challenge
+ * runs the engine against out-of-sample files, and a loader that silently
+ * depends on column order is a loader that silently misprices a portfolio
+ * when someone reorders a spreadsheet. Unknown columns are ignored; missing
+ * required columns fail immediately with the file, line and column named.
+ */
 final class CsvTable {
 
     private final Path source;

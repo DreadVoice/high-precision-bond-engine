@@ -17,6 +17,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/**
+ * The engine's non-negotiable invariants.
+ *
+ * <p>These are not tests of whether the code runs. Each one is a law of the
+ * domain that must hold for every instrument, every convention and every
+ * yield, and each is stated so that a violation names the law it broke
+ * rather than just reporting two unequal doubles.
+ */
 class BondPricerInvariantTest {
 
     private static final LocalDate COUPON_DATE = LocalDate.of(2025, 1, 15);

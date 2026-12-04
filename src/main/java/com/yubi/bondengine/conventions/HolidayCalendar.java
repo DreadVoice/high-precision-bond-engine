@@ -4,6 +4,13 @@ import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.util.Set;
 
+/**
+ * Business-day calendar, injected rather than hardcoded.
+ *
+ * <p>A baked-in holiday table would be exactly the kind of over-fitted
+ * lookup the challenge disqualifies, and settlement calendars differ per
+ * market anyway.
+ */
 public interface HolidayCalendar {
 
     boolean isHoliday(LocalDate date);

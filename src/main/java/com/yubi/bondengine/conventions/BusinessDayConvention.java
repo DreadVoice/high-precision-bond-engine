@@ -2,6 +2,12 @@ package com.yubi.bondengine.conventions;
 
 import java.time.LocalDate;
 
+/**
+ * How a scheduled date that is not a business day is adjusted.
+ *
+ * <p>Adjustment moves payment dates only, never the accrual window used for
+ * interest.
+ */
 public enum BusinessDayConvention {
 
     NONE,

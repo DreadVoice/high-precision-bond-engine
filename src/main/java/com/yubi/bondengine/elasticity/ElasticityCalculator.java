@@ -1,5 +1,21 @@
 package com.yubi.bondengine.elasticity;
 
+/**
+ * Numerical elasticity and revenue optimisation over an arbitrary demand
+ * curve.
+ *
+ * <p>The estimator is deliberately model-agnostic: it only evaluates the
+ * demand curve, so it works on a fitted empirical curve exactly as it does
+ * on a parametric one. Where a closed form exists the test suite asserts the
+ * two agree, which is how the numerical path earns trust.
+ *
+ * <p>Elasticity uses a central difference rather than a forward difference,
+ * which on a curve this smooth would be a needless loss of several digits.
+ * Revenue optimisation uses golden-section search, which is derivative-free
+ * because an empirically fitted curve has no analytic derivative, and needs
+ * only unimodality, a property revenue satisfies for any downward-sloping
+ * demand.
+ */
 public final class ElasticityCalculator {
 
     private static final double RELATIVE_STEP = 1e-6;

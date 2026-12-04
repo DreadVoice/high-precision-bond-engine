@@ -14,6 +14,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/**
+ * Schedule generation, including the irregular cases that out-of-sample data
+ * is most likely to contain: explicit and implicit front stubs, back stubs,
+ * and end-of-month rolls through February in leap and non-leap years.
+ */
 class ScheduleGeneratorTest {
 
     private static TermSheet semiAnnual(LocalDate issue, LocalDate maturity) {

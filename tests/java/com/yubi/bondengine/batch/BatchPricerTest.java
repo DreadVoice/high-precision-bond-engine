@@ -17,6 +17,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/**
+ * Equivalence of the fast path and the reference path.
+ *
+ * <p>This is the test that makes the throughput claim meaningful. The
+ * struct-of-arrays batch pricer exists only to be faster than the obvious
+ * per-bond loop; if the two disagree, the speed is worthless. So the fast
+ * path is never trusted on its own: it is pinned to BondPricer across
+ * randomised portfolios.
+ */
 class BatchPricerTest {
 
     private static final LocalDate SETTLEMENT = LocalDate.of(2026, 6, 15);

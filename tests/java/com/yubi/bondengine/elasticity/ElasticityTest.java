@@ -10,6 +10,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/**
+ * The numerical elasticity estimator pinned against closed forms.
+ *
+ * <p>The estimator is model-agnostic so it can run on an empirically fitted
+ * demand curve. That generality is only trustworthy if it reproduces the
+ * analytic answer wherever one exists, which is what these tests check.
+ */
 class ElasticityTest {
 
     @ParameterizedTest

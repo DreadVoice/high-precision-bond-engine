@@ -2,6 +2,14 @@ package com.yubi.bondengine.conventions;
 
 import java.time.LocalDate;
 
+/**
+ * The enclosing coupon period for a day-count calculation.
+ *
+ * <p>Most conventions ignore it; ACT/ACT ISMA does not, since its
+ * denominator is the length of the enclosing period times the coupon
+ * frequency. Passing it explicitly keeps every DayCount a pure function of
+ * its arguments, which is what makes the engine reproducible.
+ */
 public record AccrualContext(LocalDate periodStart, LocalDate periodEnd, int couponsPerYear) {
 
     public AccrualContext {

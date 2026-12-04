@@ -3,6 +3,13 @@ package com.yubi.bondengine.io;
 import java.util.Locale;
 import java.util.Objects;
 
+/**
+ * A market observation for one instrument: either a yield or a clean price.
+ *
+ * <p>Modelled as an explicit quote type rather than two nullable columns, so
+ * the question of which side of the price/yield relationship was observed is
+ * answered by the data and not inferred by the engine.
+ */
 public record MarketQuote(String bondId, QuoteType type, double value) {
 
     public enum QuoteType {

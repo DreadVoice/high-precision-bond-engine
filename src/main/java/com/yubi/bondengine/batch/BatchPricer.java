@@ -6,6 +6,22 @@ import com.yubi.bondengine.pricing.BondPricer;
 import java.time.LocalDate;
 import java.util.List;
 
+/**
+ * Portfolio repricing: the engine's throughput path.
+ *
+ * <p>Two implementations of the same mathematics are kept deliberately: the
+ * fast struct-of-arrays scan that ships, and the obvious per-bond path built
+ * from BondPricer. BatchPricerTest asserts the two agree to 1e-12 across
+ * randomised portfolios. That equivalence test is what makes the throughput
+ * claim meaningful, because a fast path with no reference to check it
+ * against is not an optimisation, it is an assertion.
+ *
+ * <p>The loop is single-threaded by design. Parallelising across bonds would
+ * be trivially correct, since bonds are independent, but the accumulation
+ * within each bond must stay ordered, and a thread pool would make the
+ * engine's output depend on scheduling. Determinism is a stated invariant,
+ * so it wins.
+ */
 public final class BatchPricer {
 
     private BatchPricer() {

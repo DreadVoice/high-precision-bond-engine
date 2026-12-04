@@ -12,6 +12,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/**
+ * The root finder, including the cases that break a naive Newton iteration,
+ * and the distinction between a price that is merely extreme and one
+ * genuinely outside the discounting domain.
+ */
 class YieldSolverTest {
 
     private static final LocalDate SETTLEMENT = LocalDate.of(2025, 4, 20);

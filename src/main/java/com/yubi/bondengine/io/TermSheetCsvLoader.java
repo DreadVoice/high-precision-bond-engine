@@ -11,6 +11,18 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+/**
+ * Loads term sheets from CSV.
+ *
+ * <p>Required columns are id, issue_date, maturity_date, coupon_rate,
+ * frequency, day_count and face_value. Optional ones are first_coupon_date,
+ * penultimate_coupon_date, business_day_convention and end_of_month.
+ *
+ * <p>coupon_rate is a decimal fraction: 8 percent is 0.08. This is stated in
+ * the README because percent-versus-decimal is the single most common
+ * ingestion error in rates systems, and a loader that guesses is worse than
+ * one that insists.
+ */
 public final class TermSheetCsvLoader {
 
     private TermSheetCsvLoader() {

@@ -14,6 +14,16 @@ import java.time.LocalDate;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/**
+ * Analytic risk measures cross-validated against brute-force finite
+ * differences.
+ *
+ * <p>The analytic forms are what the engine ships, because they are one pass
+ * over the cash flows instead of three repricings. But an analytic
+ * derivative nobody checked is just a plausible-looking formula, so every
+ * one of them is verified here against the definition it claims to
+ * implement.
+ */
 class RiskMeasuresTest {
 
     private static final LocalDate SETTLEMENT = LocalDate.of(2025, 4, 20);

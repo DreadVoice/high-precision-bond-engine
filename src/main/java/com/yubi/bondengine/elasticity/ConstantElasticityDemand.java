@@ -1,5 +1,14 @@
 package com.yubi.bondengine.elasticity;
 
+/**
+ * Demand with the same proportional response at every price level: quantity
+ * equals scale times price raised to minus the elasticity.
+ *
+ * <p>Its elasticity is analytically constant and equal to the elasticity
+ * parameter, which makes it the reference case for validating the numerical
+ * estimator. If the numerical and closed-form answers disagree, the
+ * estimator is wrong.
+ */
 public record ConstantElasticityDemand(double scale, double elasticity) implements DemandCurve {
 
     public ConstantElasticityDemand {

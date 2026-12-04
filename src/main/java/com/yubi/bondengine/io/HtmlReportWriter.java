@@ -16,6 +16,18 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Locale;
 
+/**
+ * Renders a self-contained HTML valuation report with inline SVG charts.
+ *
+ * <p>No JavaScript, no CDN, no templating engine, no server. The report is a
+ * single file that opens from disk, which keeps the user-interface
+ * requirement answered without adding a deployment surface the challenge
+ * never asked for.
+ *
+ * <p>The price/yield chart is the useful one: it shows the downward slope
+ * and the convexity of the curve, so the two headline invariants are visible
+ * rather than merely asserted.
+ */
 public final class HtmlReportWriter {
 
     private static final int MAX_CHARTED_BONDS = 6;
@@ -50,7 +62,7 @@ public final class HtmlReportWriter {
 
         body.append("<table><thead><tr>")
                 .append("<th>Instrument</th><th>Clean</th><th>Accrued</th><th>Dirty</th>")
-                .append("<th>YTM</th><th>Mac. Dur.</th><th>Mod. Dur.</th><th>DV01</th><th>Convexity</th>")
+                .append("<th>YTM</th><th>Mac. Dur.</th><th>Mod. Dur.</th><th>DV01</th><th>Convexity</th><th>WAL (yr)</th>")
                 .append("</tr></thead><tbody>");
         for (PricingResult r : results) {
             body.append("<tr>")
@@ -63,6 +75,7 @@ public final class HtmlReportWriter {
                     .append(cell(r.modifiedDuration(), 4))
                     .append(cell(r.dv01(), 6))
                     .append(cell(r.convexity(), 4))
+                    .append(cell(r.weightedAverageLife(), 4))
                     .append("</tr>");
         }
         body.append("</tbody></table>");

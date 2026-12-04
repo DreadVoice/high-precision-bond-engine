@@ -4,6 +4,16 @@ import com.yubi.bondengine.domain.CashFlow;
 
 import java.util.List;
 
+/**
+ * Interest-rate sensitivities derived analytically from the cash flows.
+ *
+ * <p>Every measure here has a brute-force equivalent: bump the yield,
+ * reprice, difference. The analytic forms are what the engine ships because
+ * they are one pass instead of three, but RiskMeasuresTest cross-validates
+ * each one against a central finite difference. That cross-check is the
+ * point, since an analytic derivative nobody verified is just a plausible-
+ * looking formula.
+ */
 public final class RiskMeasures {
 
     private RiskMeasures() {
@@ -41,5 +51,19 @@ public final class RiskMeasures {
         double dv01 = modified * dirtyPricePer100 * 1e-4;
 
         return new Risk(macaulay, modified, dv01, convexity);
+    }
+
+    public static double weightedAverageLife(List<CashFlow> flows, int periodsPerYear) {
+        double weighted = 0.0;
+        double principal = 0.0;
+        for (CashFlow cf : flows) {
+            double years = cf.periodsFromSettle() / periodsPerYear;
+            weighted += cf.principalAmount() * years;
+            principal += cf.principalAmount();
+        }
+        if (principal <= 0.0) {
+            return 0.0;
+        }
+        return weighted / principal;
     }
 }

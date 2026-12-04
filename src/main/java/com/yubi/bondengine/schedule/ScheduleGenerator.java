@@ -9,6 +9,19 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 
+/**
+ * Builds a bond's coupon schedule from its term sheet.
+ *
+ * <p>Generation runs backward from maturity, which is how schedules are
+ * actually specified: maturity and frequency are contractual, and any
+ * irregular period falls out at the front. Forward generation from the issue
+ * date would instead produce an irregular final period, which almost no real
+ * term sheet intends.
+ *
+ * <p>Nothing here is hardcoded per instrument. Stubs, end-of-month rolls and
+ * frequency are all parameters of the term sheet, so an unseen bond is
+ * handled by the same code path as a sample one.
+ */
 public final class ScheduleGenerator {
 
     private static final int MAX_PERIODS = 5000;

@@ -1,4 +1,4 @@
-# Problem 1 — High-Precision Bond Pricing Engine
+# Problem 1: High-Precision Bond Pricing Engine
 
 **Candidate Name:** [FILL]
 **Institution & Roll Identifier:** [FILL: VIT | Roll Number]
@@ -11,7 +11,7 @@ Pricing a bond discounts its future payments to a settlement date. The
 difficulty is not the discounting: schedules derive from conventions
 that disagree about counting days, price-to-yield has no closed form, results
 must be bit-reproducible for audit, and a marketplace reprices thousands of
-instruments per tick. On 1bn at 8%, one mis-counted day is ~219,000 of interest — "approximately right" is a defect.
+instruments per tick. On 1bn at 8%, one mis-counted day is ~219,000 of interest, so "approximately right" is a defect.
 
 ## 2. Solution Approach
 
@@ -42,14 +42,14 @@ coupon date discounts by (actual days)/365, not exactly 0.5, so par pricing fail
 in the eighth decimal. In period space exponents are exactly 1, 2, 3, … and par
 holds to the last bit.
 
-Yield inversion: Newton on the analytic derivative (3–4 iterations), with a
-guaranteed Brent fallback bracketed by strict monotonicity of PV in yield —
-Newton alone diverges on long-dated low-coupon bonds far from par. `DayCount` is
+Yield inversion: Newton on the analytic derivative (3 to 4 iterations), with a
+guaranteed Brent fallback bracketed by strict monotonicity of PV in yield,
+because Newton alone diverges on long-dated low-coupon bonds far from par. `DayCount` is
 a sealed interface over records, so the compiler proves every dispatch
 exhaustive.
 
-Throughput path: the portfolio flattens into **struct-of-arrays** — amounts and
-exponents in two contiguous `double[]` with an offset index — so the hot loop is a
+Throughput path: the portfolio flattens into **struct-of-arrays**, with amounts and
+exponents in two contiguous `double[]` with an offset index, so the hot loop is a
 sequential scan the JIT unrolls and the prefetcher predicts, with no pointer
 chasing or allocation.
 
@@ -64,11 +64,11 @@ golden hash.
 
 Float reductions are single-threaded: addition is not associative, so parallel
 summation would break bit-reproducibility. The valuation date is always
-explicit — a static test fails the build if any source file reads the clock.
+explicit, and a static test fails the build if any source file reads the clock.
 
 Edge cases: zero-coupon and negative yields; settlement one day before maturity;
-front and back stubs; end-of-month rolls through February, leap and non-leap; 30/360 US end-of-February divergence; malformed inputs.
-**122 tests passing.**
+front and back stubs; end-of-month rolls through February, leap and non-leap; 30/360 US end-of-February divergence; malformed inputs; step-up coupons; amortizing principal, where par generalises to the outstanding balance.
+**158 tests passing.**
 
 ## 6. Empirical Benchmarks & Performance Metrics
 
@@ -79,15 +79,15 @@ JDK, heap.]
 
 ## 7. Trade-Off Analysis & Scalability Limits
 
-`double` over `BigDecimal`: exact rounding at the presentation boundary only,
+`double` over `BigDecimal`: exact rounding at the presentation boundary,
 preserving the vectorised path. Analytic risk over repricing: one pass, not three.
 
 At 10x scale the bottleneck moves from arithmetic to **memory bandwidth**, the
-scan becoming bound by streaming cash-flow arrays through cache. Remediation, in
-order: partition into cache-resident blocks; widen the loop with the Vector API;
-only then parallelise *across* bonds, keeping each bond's accumulation ordered so
-determinism survives. Secondarily, schedule generation is O(periods) per bond,
-repeated per settlement; caching per (term sheet, settlement) removes it.
+scan becoming bound by streaming cash-flow arrays through cache. Remediation,
+ordered: partition into cache-resident blocks; widen the loop with the Vector API;
+then parallelise *across* bonds, keeping each bond's accumulation ordered so
+determinism survives. Schedule generation is also O(periods) per bond per
+settlement; caching removes it.
 
 ## 8. AI Assistance Audit Log
 

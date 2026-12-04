@@ -9,6 +9,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+/**
+ * Day-count conventions against hand-computed values.
+ *
+ * <p>Every expected number here was derived by hand from the written
+ * definition of the convention, not by running another implementation. That
+ * matters: cross-checking two implementations only proves they agree, and
+ * the failure mode this suite exists to catch is both of them being wrong in
+ * the same way.
+ */
 class DayCountTest {
 
     private static final double EPS = 1e-15;

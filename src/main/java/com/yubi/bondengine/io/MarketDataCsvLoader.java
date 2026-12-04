@@ -6,6 +6,18 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * Loads market quotes from CSV.
+ *
+ * <p>Required columns are bond_id, quote_type and quote_value. quote_type is
+ * YIELD or CLEAN_PRICE; yields are decimal fractions, clean prices are per
+ * 100 of face.
+ *
+ * <p>Returns a LinkedHashMap rather than a HashMap: iteration order reaches
+ * the output files, and hash order is not a stable contract across JDK
+ * versions. Deterministic output is a stated invariant, so every map on an
+ * output path is insertion-ordered.
+ */
 public final class MarketDataCsvLoader {
 
     private MarketDataCsvLoader() {

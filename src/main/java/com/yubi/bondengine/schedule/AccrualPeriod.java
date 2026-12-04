@@ -6,6 +6,20 @@ import com.yubi.bondengine.conventions.DayCount;
 import java.time.LocalDate;
 import java.util.Objects;
 
+/**
+ * One coupon period: the unadjusted accrual window plus the adjusted date on
+ * which cash actually moves.
+ *
+ * <p>The two are kept separate because business-day adjustment moves the
+ * payment, not the interest calculation, and conflating them is a classic
+ * source of off-by-a-few-days valuation errors.
+ *
+ * <p>isStub is carried structurally rather than inferred by comparing period
+ * lengths. An odd period pays a prorated coupon, and under conventions whose
+ * regular periods are not exactly one over the frequency (ACT/365F, ACT/360)
+ * length comparison cannot reliably distinguish a short period from an
+ * ordinary one.
+ */
 public record AccrualPeriod(
         LocalDate start,
         LocalDate end,

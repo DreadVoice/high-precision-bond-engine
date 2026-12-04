@@ -1,5 +1,11 @@
 package com.yubi.bondengine.conventions;
 
+/**
+ * Coupon payment frequency.
+ *
+ * <p>ZERO models a zero-coupon instrument explicitly rather than as a
+ * special case scattered through the pricer.
+ */
 public enum Frequency {
     ZERO(0),
     ANNUAL(1),

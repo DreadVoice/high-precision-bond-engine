@@ -8,6 +8,21 @@ import com.yubi.bondengine.pricing.CashFlowBuilder;
 import java.time.LocalDate;
 import java.util.List;
 
+/**
+ * A portfolio flattened into primitive arrays for repricing at scale.
+ *
+ * <p>This is a struct-of-arrays layout, and the shape is the whole point.
+ * The obvious design walks a pointer graph per bond, touches a cold cache
+ * line per cash flow, and allocates on every valuation. Market data ticks do
+ * not reprice one bond; they reprice the whole book. So cash flows from
+ * every instrument live in two contiguous double arrays with an offset
+ * index, which turns the hot loop into a sequential scan the JIT can unroll
+ * and the prefetcher can predict.
+ *
+ * <p>Built once per settlement date, then repriced many times against
+ * different yield vectors. Schedule generation and day-count work happen at
+ * construction, never in the hot loop.
+ */
 public final class BondBatch {
 
     private final String[] ids;

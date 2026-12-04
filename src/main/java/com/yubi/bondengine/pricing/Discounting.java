@@ -4,6 +4,15 @@ import com.yubi.bondengine.domain.CashFlow;
 
 import java.util.List;
 
+/**
+ * Street-convention discounting primitives.
+ *
+ * <p>All summation runs over the cash-flow list in ascending date order on a
+ * single thread. That is a determinism requirement, not an oversight:
+ * floating-point addition is not associative, so a parallel reduction would
+ * produce run-to-run differences in the final decimal places and break bit-
+ * level reproducibility of a valuation.
+ */
 public final class Discounting {
 
     private Discounting() {

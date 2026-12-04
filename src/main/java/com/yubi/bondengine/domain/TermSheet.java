@@ -7,18 +7,34 @@ import com.yubi.bondengine.conventions.Frequency;
 import java.time.LocalDate;
 import java.util.Objects;
 
+/**
+ * The contractual definition of a fixed-income instrument.
+ *
+ * <p>Immutable, and validated in the compact constructor. This is a design
+ * choice rather than defensive habit: it makes the existence of a TermSheet
+ * equivalent to its internal consistency, which promotes a whole class of
+ * edge conditions from runtime checks that might not fire into invariants
+ * the type system guarantees. No downstream component re-validates.
+ *
+ * <p>The coupon is a {@link CouponSchedule} and the principal repayment an
+ * {@link AmortizationSchedule}, so a plain fixed-rate bullet bond, a step-up
+ * note and an amortizing issue are the same shape of data rather than three
+ * code paths. The convenience constructor that takes a scalar rate builds the
+ * single-step, bullet case.
+ */
 public record TermSheet(
         String id,
         LocalDate issueDate,
         LocalDate maturityDate,
-        double couponRate,
+        CouponSchedule couponSchedule,
         Frequency frequency,
         DayCount dayCount,
         double faceValue,
         LocalDate firstCouponDate,
         LocalDate penultimateCouponDate,
         BusinessDayConvention businessDayConvention,
-        boolean endOfMonth
+        boolean endOfMonth,
+        AmortizationSchedule amortization
 ) {
 
     public TermSheet {
@@ -27,30 +43,34 @@ public record TermSheet(
         }
         Objects.requireNonNull(issueDate, "issueDate");
         Objects.requireNonNull(maturityDate, "maturityDate");
+        Objects.requireNonNull(couponSchedule, "couponSchedule");
         Objects.requireNonNull(frequency, "frequency");
         Objects.requireNonNull(dayCount, "dayCount");
         Objects.requireNonNull(businessDayConvention, "businessDayConvention");
+        Objects.requireNonNull(amortization, "amortization");
 
         if (!maturityDate.isAfter(issueDate)) {
             throw new IllegalArgumentException(
                     id + ": maturityDate (" + maturityDate + ") must be after issueDate (" + issueDate + ")");
         }
-        if (!Double.isFinite(couponRate)) {
-            throw new IllegalArgumentException(id + ": couponRate must be finite, got " + couponRate);
-        }
-        if (couponRate < 0.0) {
-            throw new IllegalArgumentException(id + ": couponRate must be >= 0, got " + couponRate);
-        }
         if (!Double.isFinite(faceValue) || faceValue <= 0.0) {
             throw new IllegalArgumentException(id + ": faceValue must be positive and finite, got " + faceValue);
         }
-        if (frequency.isZeroCoupon() && couponRate != 0.0) {
+        couponSchedule.validateSpan(id, issueDate, maturityDate);
+        amortization.validateSpan(id, issueDate, maturityDate);
+
+        double initialRate = couponSchedule.initialRate();
+        if (frequency.isZeroCoupon() && initialRate != 0.0) {
             throw new IllegalArgumentException(
-                    id + ": ZERO frequency requires a zero coupon rate, got " + couponRate);
+                    id + ": ZERO frequency requires a zero coupon rate, got " + initialRate);
         }
-        if (!frequency.isZeroCoupon() && couponRate == 0.0) {
+        if (!frequency.isZeroCoupon() && initialRate == 0.0 && !couponSchedule.isStepUp()) {
             throw new IllegalArgumentException(
                     id + ": zero coupon rate requires Frequency.ZERO, got " + frequency);
+        }
+        if (frequency.isZeroCoupon() && amortization.isAmortizing()) {
+            throw new IllegalArgumentException(
+                    id + ": a zero-coupon instrument cannot carry an amortization schedule");
         }
         if (firstCouponDate != null) {
             if (!firstCouponDate.isAfter(issueDate)) {
@@ -75,11 +95,42 @@ public record TermSheet(
         }
     }
 
-    public double couponAmount() {
-        if (frequency.isZeroCoupon()) {
-            return 0.0;
-        }
-        return faceValue * couponRate / frequency.periodsPerYear();
+    public TermSheet(String id,
+                     LocalDate issueDate,
+                     LocalDate maturityDate,
+                     double couponRate,
+                     Frequency frequency,
+                     DayCount dayCount,
+                     double faceValue,
+                     LocalDate firstCouponDate,
+                     LocalDate penultimateCouponDate,
+                     BusinessDayConvention businessDayConvention,
+                     boolean endOfMonth) {
+        this(id, issueDate, maturityDate, CouponSchedule.fixed(couponRate), frequency, dayCount,
+                faceValue, firstCouponDate, penultimateCouponDate, businessDayConvention, endOfMonth,
+                AmortizationSchedule.none());
+    }
+
+    public double initialCouponRate() {
+        return couponSchedule.initialRate();
+    }
+
+    public double couponRateFor(LocalDate accrualStart) {
+        return couponSchedule.rateFor(accrualStart);
+    }
+
+    public double outstandingNotionalAt(LocalDate date) {
+        return faceValue * amortization.outstandingFractionAt(date);
+    }
+
+    public TermSheet withCouponSchedule(CouponSchedule schedule) {
+        return new TermSheet(id, issueDate, maturityDate, schedule, frequency, dayCount, faceValue,
+                firstCouponDate, penultimateCouponDate, businessDayConvention, endOfMonth, amortization);
+    }
+
+    public TermSheet withAmortization(AmortizationSchedule schedule) {
+        return new TermSheet(id, issueDate, maturityDate, couponSchedule, frequency, dayCount, faceValue,
+                firstCouponDate, penultimateCouponDate, businessDayConvention, endOfMonth, schedule);
     }
 
     public static TermSheet regular(String id,

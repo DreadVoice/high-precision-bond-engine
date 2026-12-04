@@ -1,5 +1,14 @@
 package com.yubi.bondengine.elasticity;
 
+/**
+ * Linear demand, floored at zero: quantity equals intercept minus slope
+ * times price.
+ *
+ * <p>Unlike the constant-elasticity model, elasticity here varies with
+ * price, which is the more realistic shape for a book of investors with
+ * reservation prices. Its revenue-maximising price has a closed form, used
+ * to validate the generic numerical optimiser.
+ */
 public record LinearDemand(double intercept, double slope) implements DemandCurve {
 
     public LinearDemand {

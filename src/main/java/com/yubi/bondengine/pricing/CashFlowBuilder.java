@@ -2,6 +2,7 @@ package com.yubi.bondengine.pricing;
 
 import com.yubi.bondengine.conventions.DayCount;
 import com.yubi.bondengine.conventions.HolidayCalendar;
+import com.yubi.bondengine.domain.AmortizationSchedule;
 import com.yubi.bondengine.domain.CashFlow;
 import com.yubi.bondengine.domain.TermSheet;
 import com.yubi.bondengine.schedule.AccrualPeriod;
@@ -9,8 +10,30 @@ import com.yubi.bondengine.schedule.ScheduleGenerator;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
+/**
+ * Turns a term sheet plus a settlement date into the remaining cash flows,
+ * each tagged with its distance from settlement measured in coupon periods
+ * rather than years.
+ *
+ * <p>Period-space time is the street convention, and it is not cosmetic. If
+ * time were measured in calendar years, a bond settling exactly on a coupon
+ * date would discount its next coupon by actual days over 365, which is not
+ * exactly 0.5 for a semi-annual bond, and the par-price invariant would fail
+ * in the eighth decimal place. In period space the exponents are exactly 1,
+ * 2, 3 and so on, and par holds to the last bit.
+ *
+ * <p>The notional outstanding is tracked through the schedule rather than
+ * assumed constant, because an amortizing bond pays each coupon on the
+ * balance that survived the previous repayment. Getting this wrong overstates
+ * every coupon after the first repayment, and the error compounds into the
+ * price, the yield and every risk measure derived from them. The coupon rate
+ * is likewise read per period from the coupon schedule, so a step-up changes
+ * rate exactly where its contract says and nowhere else.
+ */
 public final class CashFlowBuilder {
 
     private CashFlowBuilder() {
@@ -56,9 +79,12 @@ public final class CashFlowBuilder {
 
             double years = dc.yearFraction(settlement, ts.maturityDate(), only.context(1));
             CashFlow redemption = new CashFlow(
-                    only.paymentDate(), only.start(), only.end(), 0.0, ts.faceValue(), years);
+                    only.paymentDate(), only.start(), only.end(), 0.0, ts.faceValue(), years,
+                    0.0, ts.faceValue());
             return new Flows(List.of(redemption), 0.0, 0.0, 1, ts.faceValue());
         }
+
+        requireAmortizationOnScheduleDates(ts, periods);
 
         int m = ts.frequency().periodsPerYear();
 
@@ -81,9 +107,9 @@ public final class CashFlowBuilder {
         }
         double w = elapsed / full;
 
-        double currentCoupon = couponFor(ts, current, m);
-        double accrued = currentCoupon * w;
+        double accrued = couponFor(ts, current, m) * w;
 
+        AmortizationSchedule amortization = ts.amortization();
         List<CashFlow> flows = new ArrayList<>(periods.size() - firstFuture);
         for (int i = firstFuture; i < periods.size(); i++) {
             AccrualPeriod p = periods.get(i);
@@ -93,17 +119,46 @@ public final class CashFlowBuilder {
                     p.start(),
                     p.end(),
                     couponFor(ts, p, m),
-                    p.isFinal() ? ts.faceValue() : 0.0,
-                    periodsFromSettle));
+                    principalFor(ts, p),
+                    periodsFromSettle,
+                    ts.couponRateFor(p.start()),
+                    ts.faceValue() * amortization.outstandingFractionAt(p.start())));
         }
 
         return new Flows(flows, accrued, w, m, ts.faceValue());
     }
 
     private static double couponFor(TermSheet ts, AccrualPeriod period, int m) {
+        double notional = ts.faceValue() * ts.amortization().outstandingFractionAt(period.start());
+        double rate = ts.couponRateFor(period.start());
         if (!period.isStub()) {
-            return ts.couponAmount();
+            return notional * rate / m;
         }
-        return ts.faceValue() * ts.couponRate() * period.length(ts.dayCount(), m);
+        return notional * rate * period.length(ts.dayCount(), m);
+    }
+
+    private static double principalFor(TermSheet ts, AccrualPeriod period) {
+        return switch (ts.amortization()) {
+            case AmortizationSchedule.None ignored -> period.isFinal() ? ts.faceValue() : 0.0;
+            case AmortizationSchedule.Tranches tranches ->
+                    ts.faceValue() * tranches.principalFractionDueIn(period.start(), period.end());
+        };
+    }
+
+    private static void requireAmortizationOnScheduleDates(TermSheet ts, List<AccrualPeriod> periods) {
+        if (!(ts.amortization() instanceof AmortizationSchedule.Tranches tranches)) {
+            return;
+        }
+        Set<LocalDate> scheduleDates = new HashSet<>(periods.size());
+        for (AccrualPeriod period : periods) {
+            scheduleDates.add(period.end());
+        }
+        for (AmortizationSchedule.Tranche tranche : tranches.tranches()) {
+            if (!scheduleDates.contains(tranche.date())) {
+                throw new IllegalArgumentException(
+                        ts.id() + ": amortization date " + tranche.date()
+                                + " does not fall on a coupon schedule date");
+            }
+        }
     }
 }

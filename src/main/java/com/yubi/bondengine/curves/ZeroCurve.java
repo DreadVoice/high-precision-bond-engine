@@ -2,6 +2,19 @@ package com.yubi.bondengine.curves;
 
 import java.util.Arrays;
 
+/**
+ * A zero-rate curve interpolated log-linearly in discount-factor space.
+ *
+ * <p>Interpolating the log of the discount factor linearly, rather than
+ * interpolating the zero rates themselves, is a deliberate choice: it keeps
+ * implied forward rates piecewise constant and, crucially, keeps discount
+ * factors monotonically decreasing. Linear interpolation on rates can
+ * produce negative forwards between pillars, which is an arbitrage the
+ * engine should never be able to express.
+ *
+ * <p>Outside the pillar range the curve extrapolates flat in rate, which is
+ * the conservative choice: it never invents curvature it was not given.
+ */
 public final class ZeroCurve implements DiscountCurve {
 
     private final double[] tenors;

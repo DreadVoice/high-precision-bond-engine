@@ -1,84 +1,161 @@
-# Benchmark run — four supplied instruments
+# Benchmark runs against supplied instruments
 
-Settlement date **2026-12-07** for all four. No market quotes were supplied, so
-plausible yields were used; the invariants hold at any yield.
+Six instruments across two settlement dates, plus the supplied G-Sec and US
+Treasury curve files. No market quotes were supplied with the term sheets, so
+the yields stated below were used; the invariants hold at any yield.
+
+## Run 1: four instruments, settlement 2026-12-07
 
 ```sh
 java -jar target/bond-engine-1.0.0.jar \
   --termsheets tests/resources/benchmark/termsheets.csv \
   --marketdata tests/resources/benchmark/marketdata.csv \
+  --coupon-schedule tests/resources/benchmark/coupon-schedule.csv \
+  --amortization tests/resources/benchmark/amortization.csv \
   --valuation-date 2026-12-07 --out out/benchmark
 ```
 
-## Results
+| Instrument | Clean | Accrued | Dirty | YTM % | Mac.Dur | Mod.Dur | DV01 | Convexity | WAL |
+|---|---|---|---|---|---|---|---|---|---|
+| `INE002A08534` Reliance 7.75% 2028 | 99.791674 | 0.470994 | 100.262668 | 7.9000 | 1.3839 | 1.3313 | 0.013348 | 2.4528 | 1.4392 |
+| `IN0020220151` GoI 7.26% GS 2033 | 100.674766 | 2.440167 | 103.114933 | 7.1200 | 4.9639 | 4.7932 | 0.049425 | 28.7710 | 6.1639 |
+| `INE115A07QW1` Zero-coupon 2027 | 96.834883 | 0.000000 | 96.834883 | 6.8000 | 0.4889 | 0.4578 | 0.004433 | 0.6382 | 0.4889 |
+| `INE238A08468` Axis Bank Tier-II step-up amortizer | 99.652620 | 1.276630 | 100.929251 | 8.8500 | 1.4770 | 1.4451 | 0.014585 | 2.7474 | 1.5924 |
 
-| Instrument | Clean | Accrued | Dirty | YTM % | Mac.Dur | Mod.Dur | DV01 | Convexity |
-|---|---|---|---|---|---|---|---|---|
-| `INE002A08534` Reliance 7.75% 2028 | 99.791674 | 0.470994 | 100.262668 | 7.9000 | 1.3839 | 1.3313 | 0.013348 | 2.4528 |
-| `IN0020220151` GoI 7.26% GS 2033 | 100.674766 | 2.440167 | 103.114933 | 7.1200 | 4.9639 | 4.7932 | 0.049425 | 28.7710 |
-| `INE115A07QW1` Zero-coupon 2027 | 96.834883 | 0.000000 | 96.834883 | 6.8000 | 0.4889 | 0.4578 | 0.004433 | 0.6382 |
-| `INE238A08468` Axis Bank Tier-II | — | — | — | — | — | — | — | — |
+## Run 2: two PSU bonds, settlement 2026-12-04
 
-Prices are per 100 of face value. All runtime invariants passed: `clean +
-accrued == dirty`, price/yield round-trip under 1e-9, price strictly decreasing
-in yield.
+```sh
+java -jar target/bond-engine-1.0.0.jar \
+  --termsheets tests/resources/benchmark/psu-termsheets.csv \
+  --marketdata tests/resources/benchmark/psu-marketdata.csv \
+  --valuation-date 2026-12-04 --out out/psu
+```
+
+Both are annual-pay ACT/365 with roughly 3.9 years to run, priced at the
+supplied 5-year CCIL benchmark of 7.18%.
+
+| Instrument | Clean | Accrued | Dirty | YTM % | Mac.Dur | Mod.Dur | DV01 | Convexity | WAL |
+|---|---|---|---|---|---|---|---|---|---|
+| `INE134E07570` PFC 7.52% 2030 (tax-free) | 101.084595 | 0.988932 | 102.073526 | 7.1800 | 3.4706 | 3.2381 | 0.033052 | 14.1898 | 3.8685 |
+| `INE020B07HN5` REC 7.00% 2030 | 99.385689 | 0.556164 | 99.941854 | 7.1800 | 3.5436 | 3.3062 | 0.033043 | 14.6702 | 3.9205 |
+
+The pair is a clean controlled comparison: same yield, same day count, same
+frequency, same tenor to within three weeks, differing only in coupon and
+business-day convention. The 7.52% issue prices above par and the 7.00% issue
+below it, as it must.
+
+### Priced off the CCIL G-Sec curve instead of a single yield
+
+The supplied curve file loads unedited, source column and all. Discounting each
+cash flow at the log-linearly interpolated zero rate for its own payment date,
+rather than at one flat yield:
+
+| Instrument | Dirty (flat 7.18%) | Dirty (G-Sec curve) | Difference |
+|---|---|---|---|
+| `INE134E07570` PFC 7.52% 2030 | 102.073526 | 101.540286 | -0.533240 |
+| `INE020B07HN5` REC 7.00% 2030 | 99.941854 | 99.390029 | -0.551825 |
+
+Both curve prices are lower, and the reason is worth stating because it is the
+kind of thing that gets mistaken for a bug. The curve's zero rates are
+continuously compounded, so the roughly 7.10% it implies at this tenor is a
+higher annual-equivalent rate than the quoted 7.18% annual yield. A half-point
+on a 1,000 face is not rounding, which is why the engine keeps the two pricing
+paths behind separate entry points rather than treating a yield as a one-pillar
+curve.
+
+The US Treasury file is loaded and asserted on too, in `CurveCsvLoaderTest`.
+Its two tenors are observed five days apart, which the loader tolerates and
+reports via `earliestObservation`; observations more than a week apart are
+refused, since averaging those into one term structure produces a curve that
+never existed.
+
+Prices are per 100 of face value. All runtime invariants passed on both runs:
+`clean + accrued == dirty`, price/yield round-trip under 1e-9, price strictly
+decreasing in yield.
 
 ## Independent verification
 
 Every figure above was reproduced by a **from-scratch calculation that shares no
-code with the engine**, to avoid the failure mode where an implementation is
-only ever checked against itself. All values match to every displayed decimal.
+code with the engine**: its own backward schedule generation, its own weekend
+adjustment, its own day counts, its own discounting. This avoids the failure
+mode where an implementation is only ever checked against itself, which is
+precisely the property a systematic error preserves. All values match to every
+displayed decimal, and the PSU figures are pinned as assertions in
+`tests/java/com/yubi/bondengine/pricing/PsuBenchmarkTest.java`.
 
 | Check | Derivation | Both agree |
 |---|---|---|
-| Reliance accrued | ACT/365F, 22 of 181 days elapsed; `3.875 × 22/181` | `0.470994` |
+| Reliance accrued | ACT/365F, 22 of 181 days elapsed; `3.875 x 22/181` | `0.470994` |
 | Reliance dirty | 3 remaining coupons, exponents `0.878453, 1.878453, 2.878453` at `g = 1.0395` | `100.262668` |
-| GoI accrued | 30E/360, elapsed `121/360`, period `180/360`; `3.63 × 121/180` | `2.440167` |
+| GoI accrued | 30E/360, elapsed `121/360`, period `180/360`; `3.63 x 121/180` | `2.440167` |
 | GoI dirty | 13 remaining coupons | `103.114933` |
-| Zero-coupon price | ACT/360, `176/360 = 0.488889` years; `100 × 1.068^−0.488889` | `96.834883` |
+| Zero-coupon price | ACT/360, `176/360 = 0.488889` years; `100 x 1.068^-0.488889` | `96.834883` |
 | Zero-coupon duration | equals time to maturity by construction | `0.488889` |
+| PFC accrued | ACT/365, 48 days from 2026-10-17; `7.52 x 48/365` | `0.988932` |
+| REC accrued | ACT/365, 29 days from 2026-11-05; `7.00 x 29/365` | `0.556164` |
+| PFC curve dirty | each flow at `exp(logDf)` interpolated between the 2y and 5y pillars | `101.540286` |
+| Axis dirty | 9 flows, two coupon rates, notional halving after 2028-01-10 | `100.929251` |
 
 Worth noting on the Reliance bond: its `MODIFIED_FOLLOWING` convention does
 shift payment dates, but under street-convention yield pricing the discount
 exponents are counted in coupon periods, so adjustment does not move the price.
-It would move a curve-discounted price, which is why the engine keeps accrual
-and payment dates separate.
+It does move a curve-discounted price, which is why the engine keeps accrual and
+payment dates separate.
 
-## Gap found: `INE238A08468` (Axis Bank Tier-II) cannot be represented
+## Gap closed: `INE238A08468` (Axis Bank Tier-II)
 
-This instrument is labelled a "Step-Up / Amortizing Test" and it is exactly
-that. The engine rejects it, because `TermSheet` cannot express either feature:
+This instrument was labelled a "Step-Up / Amortizing Test" and it is exactly
+that. The first run of this benchmark could not represent it at all: `TermSheet`
+held a single scalar `couponRate` and `CashFlowBuilder` assumed principal repaid
+entirely in the final period, with every coupon computed on full face value.
+Both are now implemented.
 
-**1. Step-up coupon.** The instrument carries a `coupon_schedule` — 8.10% to
-2027-01-10, then 8.65% to maturity. `TermSheet` holds a single scalar
-`couponRate`.
+`CouponSchedule` and `AmortizationSchedule` are sealed interfaces, so a plain
+fixed-rate bullet bond, a step-up note and an amortizing issue are one shape of
+data rather than three code paths, and the compiler proves every dispatch over
+them is exhaustive. The resulting schedule:
 
-**2. Amortizing principal.** 50% of principal repays on 2028-01-10 and 50% on
-2029-01-10. Two consequences the current cash-flow builder gets wrong by
-construction: principal is assumed to repay entirely on the final period, and
-coupons are computed on full face value throughout. After the first
-amortization the outstanding notional halves, so every subsequent coupon must
-be computed on the reduced balance.
+| Accrual period | Rate | Outstanding notional | Coupon | Principal |
+|---|---|---|---|---|
+| 2026-10-10 to 2027-01-10 | 8.10% | 1,000,000 | 20,250.00 | 0 |
+| 2027-01-10 to 2027-04-10 | 8.65% | 1,000,000 | 21,625.00 | 0 |
+| 2027-04-10 to 2027-07-10 | 8.65% | 1,000,000 | 21,625.00 | 0 |
+| 2027-07-10 to 2027-10-10 | 8.65% | 1,000,000 | 21,625.00 | 0 |
+| 2027-10-10 to 2028-01-10 | 8.65% | 1,000,000 | 21,625.00 | 500,000 |
+| 2028-01-10 to 2028-04-10 | 8.65% | 500,000 | 10,812.50 | 0 |
+| 2028-04-10 to 2028-07-10 | 8.65% | 500,000 | 10,812.50 | 0 |
+| 2028-07-10 to 2028-10-10 | 8.65% | 500,000 | 10,812.50 | 0 |
+| 2028-10-10 to 2029-01-10 | 8.65% | 500,000 | 10,812.50 | 500,000 |
 
-This is a genuine scope gap, not a configuration problem. Required changes:
+The rate steps on 2027-01-10 and nowhere else. The notional halves after the
+2028-01-10 repayment and every subsequent coupon halves with it. Principal sums
+to face value exactly. Weighted-average life falls to 1.5924 years against the
+2.0924 the same bond would have as a bullet, and modified duration falls from
+1.8786 to 1.4451, which is the whole economic point of an amortizing structure.
 
-- `TermSheet`: replace scalar `couponRate` with a coupon schedule (a single-entry
-  schedule being the ordinary fixed-rate case), plus an optional amortization
-  schedule.
-- `CashFlowBuilder`: track outstanding notional through the schedule; compute
-  each coupon on the balance outstanding during its accrual period; emit
-  principal on each amortization date rather than only at maturity.
-- New invariants to assert: amortization percentages sum to exactly 1.0;
-  outstanding notional is monotonically non-increasing and reaches exactly zero
-  at maturity; sum of principal cash flows equals face value exactly; a
-  single-entry coupon schedule with no amortization reproduces the current
-  fixed-rate results bit-for-bit (a regression guard on the refactor).
-- Weighted-average life becomes a distinct measure from maturity for an
-  amortizing bond, and duration must be computed on the actual declining balance.
+The invariants added with the feature, each asserted in
+`StepUpAmortizingTest` and `ScheduleValidationTest`:
 
-Given that the supplied test set deliberately includes this case, and that the
-challenge promises out-of-sample data, this is treated as required scope rather
-than an extension.
+- A single-step fixed schedule with no amortization reproduces the scalar-rate
+  bullet path bit for bit. This is the regression guard on the refactor: any
+  other outcome means the generalisation silently moved every existing
+  valuation.
+- Par generalises to amortizing debt. An instrument paying its own discount
+  rate on whatever notional is outstanding prices at exactly 100, whatever the
+  repayment schedule looks like. This is a closed-form fact about the
+  arithmetic rather than a tolerance-matching exercise, so it pins the
+  declining-balance logic in a way that comparing against hand-computed cash
+  flows cannot.
+- Repayment fractions sum to exactly 1.0, dates strictly increase, the final
+  tranche falls on the maturity date, and every repayment date falls on a coupon
+  schedule date. Each of these describes a file a counterparty could plausibly
+  send that is arithmetically harmless and silently wrong.
+- A coupon schedule must span issue to maturity with no gaps between steps, and
+  every coupon can be recomputed from the rate and notional printed on its own
+  output row.
+
+Each of these refusals names the offending value, because a file that loads and
+prices slightly wrong is worse than one that does not load.
 
 ## Container verification
 
@@ -92,7 +169,7 @@ Measured in WSL2 Ubuntu, Docker 29.1.3:
 | **Fully cold total** | **54s** (mandate: 180s) |
 
 Final image 457MB. Container output is identical to the host run, including
-`GOI-8-2029` pricing to exactly `100.000000` — the par invariant holds across
+`GOI-8-2029` pricing to exactly `100.000000`: the par invariant holds across
 build environments, which is the point of pinning the toolchain.
 
 Note that a re-pull on a slower network would add to the 53s figure; the margin

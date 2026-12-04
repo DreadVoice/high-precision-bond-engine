@@ -12,6 +12,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/**
+ * Curve construction and the no-arbitrage property it exists to protect:
+ * discount factors must decrease strictly, since a rise between pillars
+ * implies a negative forward rate.
+ */
 class ZeroCurveTest {
 
     private static final double[] TENORS = {0.5, 1.0, 2.0, 5.0, 10.0, 30.0};

@@ -4,6 +4,8 @@ import com.yubi.bondengine.batch.BatchPricer;
 import com.yubi.bondengine.batch.BondBatch;
 import com.yubi.bondengine.domain.PricingResult;
 import com.yubi.bondengine.domain.TermSheet;
+import com.yubi.bondengine.io.AmortizationCsvLoader;
+import com.yubi.bondengine.io.CouponScheduleCsvLoader;
 import com.yubi.bondengine.io.HtmlReportWriter;
 import com.yubi.bondengine.io.JsonResultWriter;
 import com.yubi.bondengine.io.MarketDataCsvLoader;
@@ -20,6 +22,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+/**
+ * Command-line entry point.
+ *
+ * <p>The valuation date is a required argument. It is never defaulted to the
+ * system clock, because a valuation that silently depends on when it was run
+ * cannot be reproduced during an audit, and reproducibility is the engine's
+ * headline invariant.
+ */
 public final class Main {
 
     private static final int EXIT_OK = 0;
@@ -54,6 +64,12 @@ public final class Main {
         Path outDir = Path.of(opts.getOrDefault("out", "out"));
 
         List<TermSheet> termSheets = TermSheetCsvLoader.load(termSheetPath);
+        if (opts.containsKey("coupon-schedule")) {
+            termSheets = CouponScheduleCsvLoader.attach(termSheets, Path.of(opts.get("coupon-schedule")));
+        }
+        if (opts.containsKey("amortization")) {
+            termSheets = AmortizationCsvLoader.attach(termSheets, Path.of(opts.get("amortization")));
+        }
         Map<String, MarketQuote> quotes = MarketDataCsvLoader.load(marketDataPath);
 
         System.out.printf(Locale.ROOT,
@@ -90,14 +106,14 @@ public final class Main {
     }
 
     private static void printTable(List<PricingResult> results) {
-        System.out.printf(Locale.ROOT, "%-14s %12s %10s %12s %9s %8s %8s %10s %9s%n",
-                "INSTRUMENT", "CLEAN", "ACCRUED", "DIRTY", "YTM %", "MAC.DUR", "MOD.DUR", "DV01", "CONVEX");
-        System.out.println("-".repeat(104));
+        System.out.printf(Locale.ROOT, "%-14s %12s %10s %12s %9s %8s %8s %10s %9s %7s%n",
+                "INSTRUMENT", "CLEAN", "ACCRUED", "DIRTY", "YTM %", "MAC.DUR", "MOD.DUR", "DV01", "CONVEX", "WAL");
+        System.out.println("-".repeat(112));
         for (PricingResult r : results) {
-            System.out.printf(Locale.ROOT, "%-14s %12.6f %10.6f %12.6f %9.4f %8.4f %8.4f %10.6f %9.4f%n",
+            System.out.printf(Locale.ROOT, "%-14s %12.6f %10.6f %12.6f %9.4f %8.4f %8.4f %10.6f %9.4f %7.4f%n",
                     truncate(r.bondId(), 14), r.cleanPrice(), r.accruedInterest(), r.dirtyPrice(),
                     r.yieldToMaturity() * 100.0, r.macaulayDuration(), r.modifiedDuration(),
-                    r.dv01(), r.convexity());
+                    r.dv01(), r.convexity(), r.weightedAverageLife());
         }
     }
 
@@ -215,6 +231,8 @@ public final class Main {
                   --termsheets      <path>  CSV of instrument term sheets (required)
                   --marketdata      <path>  CSV of market quotes (required)
                   --valuation-date  <date>  ISO-8601 settlement date (required, never defaulted)
+                  --coupon-schedule <path>  CSV of step-up coupon steps (optional)
+                  --amortization    <path>  CSV of principal repayment tranches (optional)
                   --out             <dir>   Output directory, default 'out'
                   --help                    Print this message
 

@@ -25,6 +25,21 @@ import java.util.List;
 import java.util.Random;
 import java.util.concurrent.TimeUnit;
 
+/**
+ * Throughput benchmarks for the pricing paths.
+ *
+ * <p>JMH rather than a hand-rolled timing loop, for three reasons that all
+ * matter here: it forks a fresh JVM so one benchmark's profile does not
+ * pollute the next, it runs warmup iterations so measurements reflect
+ * C2-compiled code rather than the interpreter, and Blackhole stops the
+ * optimiser deleting work whose result nobody reads. A loop around
+ * System.nanoTime gets all three wrong and typically reports numbers that
+ * are wrong by an order of magnitude in whichever direction flatters the
+ * author.
+ *
+ * <p>The figures quoted in SUBMISSION.md come from here, not from the
+ * indicative number the CLI prints.
+ */
 @BenchmarkMode(Mode.Throughput)
 @OutputTimeUnit(TimeUnit.SECONDS)
 @Warmup(iterations = 3, time = 2)

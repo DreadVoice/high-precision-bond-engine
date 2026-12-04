@@ -5,6 +5,22 @@ import com.yubi.bondengine.domain.CashFlow;
 import java.util.List;
 import java.util.function.DoubleUnaryOperator;
 
+/**
+ * Inverts the price/yield relationship: given a dirty price, finds the yield
+ * that reproduces it.
+ *
+ * <p>There is no closed form, so this is a root search, and two strategies
+ * are combined deliberately. Newton converges quadratically using the
+ * analytic derivative and resolves a typical bond in three or four
+ * iterations, but it is not globally safe: on long-dated low-coupon bonds
+ * priced far from par the first step can leave the domain entirely. Brent is
+ * the fallback, and because present value is strictly decreasing in yield a
+ * sign change can always be bracketed, after which convergence is
+ * guaranteed.
+ *
+ * <p>Fast path first, guaranteed path always available. The solver never
+ * returns an unconverged answer: it either meets the tolerance or throws.
+ */
 public final class YieldSolver {
 
     public static final double DEFAULT_TOLERANCE = 1e-12;

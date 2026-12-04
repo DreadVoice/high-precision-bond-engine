@@ -1,12 +1,16 @@
-# Yubi Engineering Campus Challenge — Problem 1
+# Yubi Engineering Campus Challenge: Problem 1
 
 ## High-Precision Bond Pricing Engine
 
 A deterministic, high-throughput fixed-income pricing engine. Given instrument
 term sheets and market data, it produces clean and dirty prices, accrued
-interest, yield to maturity, full risk sensitivities and cash-flow schedules —
-and proves its own correctness through an invariant test suite rather than
-asserting it.
+interest, yield to maturity, full risk sensitivities, weighted-average life and
+cash-flow schedules, and proves its own correctness through an invariant test
+suite rather than asserting it.
+
+Fixed-rate bullet bonds, zero-coupon instruments, **step-up coupons** and
+**amortizing principal** are one shape of data rather than four code paths, so
+a declining notional is tracked through the schedule instead of assumed away.
 
 **Java 21 · Maven · zero runtime dependencies.**
 
@@ -33,7 +37,7 @@ plus run and fails if it exceeds 180 seconds.
 The full test suite is a separate command, deliberately:
 
 ```sh
-./test.sh           # or: make test   (122 tests)
+./test.sh           # or: make test   (158 tests)
 ```
 
 ### Why tests are not in the container build
@@ -57,7 +61,8 @@ yubi-challenge/
 ├── pom.xml                    exact versions, enforcer bans dynamic ones
 ├── src/main/java/com/yubi/bondengine/
 │   ├── conventions/           day counts, frequency, roll, calendars
-│   ├── domain/                TermSheet, CashFlow, PricingResult (records)
+│   ├── domain/                TermSheet, CashFlow, PricingResult, coupon
+│   │                          and amortization schedules (sealed records)
 │   ├── schedule/              coupon period generation, stubs, EOM
 │   ├── pricing/               discounting, accrual, solvers, risk measures
 │   ├── curves/                zero curve, log-linear DF interpolation
@@ -69,6 +74,7 @@ yubi-challenge/
 │   ├── java/                  mirrors src packages
 │   └── resources/
 │       ├── sample/            sample term sheets and market data
+│       ├── benchmark/         supplied instruments, schedules and curves
 │       └── golden/            determinism hash
 └── benchmarks/                standalone JMH project (off the build path)
 ```
@@ -81,9 +87,10 @@ the challenge's mandated schema.
 ## Architectural flow
 
 ```
-termsheets.csv ──┐
-                 ├──> TermSheetCsvLoader ──> TermSheet (validated record)
-marketdata.csv ──┘                               │
+termsheets.csv ──────┐
+coupon-schedule.csv ─┤
+amortization.csv ────┼──> loaders ──> TermSheet (validated record)
+marketdata.csv ──────┘                           │
                                                   v
                                         ScheduleGenerator
                                    (backward from maturity, stubs, EOM)
@@ -130,7 +137,12 @@ producing a quietly wrong report.
 | Analytic duration matches a central finite difference | `RiskMeasuresTest` |
 | DV01 and convexity jointly reproduce an actual 1bp reprice to second order | `dv01AndConvexityReproduceOneBasisPointMove` |
 | Vectorised batch path matches the per-bond reference to 1e-12 | `BatchPricerTest` (250 randomised bonds) |
-| Discount factors strictly decreasing, so forward rates stay positive | `ZeroCurveTest` |
+| Discount factors strictly decreasing, so forward rates stay positive | `ZeroCurveTest`, `CurveCsvLoaderTest` |
+| Par generalises to amortizing debt: paying the discount rate on the outstanding balance prices to exactly 100 | `StepUpAmortizingTest.parHoldsForAmortizingBond` |
+| A single-step fixed schedule reproduces the scalar-rate path **bit for bit** | `fixedScheduleReproducesScalarPath` |
+| Principal cash flows sum to face value exactly, and only on tranche dates | `principalRepaymentsSumToFace` |
+| A coupon is recomputable from the rate and notional printed on its own output row | `stepUpRateChangesOnContractDate` |
+| Six supplied real instruments match a from-scratch independent valuation | `PsuBenchmarkTest`, `BENCHMARK.md` |
 | A full pipeline run is byte-identical to a committed golden hash | `DeterminismTest` |
 | Output is locale-independent | `outputIsLocaleIndependent` |
 | **No valuation code reads the system clock** | `noSourceFileReadsTheClock` (static scan of `src/`) |
@@ -142,7 +154,7 @@ producing a quietly wrong report.
 **Discounting happens in period space, not calendar-year space.** Each cash
 flow carries its distance from settlement measured in coupon periods. If time
 were measured in years, a semi-annual bond settling on a coupon date would
-discount its next coupon by (actual days)/365 — not exactly 0.5 — and the
+discount its next coupon by (actual days)/365, which is not exactly 0.5, and the
 par-price invariant would fail in the eighth decimal. In period space the
 exponents are exactly 1, 2, 3, … and par holds to the last bit.
 
@@ -181,18 +193,20 @@ workload.
 **Frequencies:** zero-coupon, annual, semi-annual, quarterly, monthly.
 
 **Roll conventions:** none, following, modified following, preceding, with an
-injectable holiday calendar. No holiday table is hardcoded — a baked-in
+injectable holiday calendar. No holiday table is hardcoded, because a baked-in
 calendar would be exactly the kind of over-fitted lookup the challenge
 disqualifies.
 
 **Irregular structures:** front stubs (explicit or implicit), back stubs,
-end-of-month rolls including February in leap and non-leap years.
+end-of-month rolls including February in leap and non-leap years, step-up
+coupon schedules, and amortizing principal with a declining notional that
+every subsequent coupon is computed on.
 
 ---
 
 ## Input format
 
-`termsheets.csv` — columns addressed **by name**, so order does not matter;
+`termsheets.csv`, with columns addressed **by name**, so order does not matter;
 unknown columns are ignored.
 
 | Column | Required | Notes |
@@ -208,16 +222,42 @@ unknown columns are ignored.
 | `business_day_convention` | no | default `NONE` |
 | `end_of_month` | no | default `false` |
 
-`marketdata.csv` — `bond_id`, `quote_type` (`YIELD` or `CLEAN_PRICE`),
+`marketdata.csv`, with `bond_id`, `quote_type` (`YIELD` or `CLEAN_PRICE`),
 `quote_value`. Yields are decimal fractions; clean prices are per 100 of face.
 
 Percent-versus-decimal is the most common ingestion error in rates systems, so
 the loader insists rather than guesses.
 
+Two optional files describe non-bullet structures. Both are joined on
+`bond_id`, and a row naming an instrument that is not in the portfolio fails
+the load: the comfortable failure mode is to ignore the orphan row and price a
+step-up note as a plain bond with nothing in the output to say so.
+
+```sh
+java -jar target/bond-engine-1.0.0.jar   --termsheets <csv> --marketdata <csv> --valuation-date <YYYY-MM-DD>   [--coupon-schedule <csv>] [--amortization <csv>] [--out <dir>]
+```
+
+| File | Columns | Notes |
+|---|---|---|
+| `coupon-schedule.csv` | `bond_id`, `start_date`, `end_date`, `rate` | step-up steps; must be contiguous and span issue to maturity |
+| `amortization.csv` | `bond_id`, `date`, `principal_fraction` | fractions of original face; must sum to exactly 1.0, last date is maturity |
+
+Row order in either file does not matter. `rate` and `principal_fraction` are
+decimal fractions, consistent with `coupon_rate`.
+
+Curve files are read by `CurveCsvLoader`, which needs `currency`,
+`tenor_years`, `yield_pct` and `date`. Here `yield_pct` is in percent as
+published, so the 5-year G-Sec at 7.18% appears as `7.180`; the column names
+are what say so. Extra vendor columns such as `source` or `fred_series` are
+ignored, so CCIL and FRED files load unedited. Observations more than a week
+apart are refused, because averaging those into one term structure produces a
+curve that never existed.
+
 ## Output
 
-- `out/valuations.json` — full valuations including cash-flow schedules
-- `out/report.html` — self-contained report with price/yield and demand curves,
+- `out/valuations.json`: full valuations including cash-flow schedules, each
+  flow carrying the coupon rate and outstanding notional that produced it
+- `out/report.html`: self-contained report with price/yield and demand curves,
   inline SVG, no JavaScript, no CDN
 
 ---

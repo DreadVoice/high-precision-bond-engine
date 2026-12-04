@@ -9,6 +9,18 @@ import com.yubi.bondengine.domain.TermSheet;
 import java.time.LocalDate;
 import java.util.List;
 
+/**
+ * The engine's public pricing surface.
+ *
+ * <p>All prices are quoted per 100 of face value, the market convention, so
+ * a bond trading at par prices to exactly 100.0 regardless of its notional.
+ *
+ * <p>Invariants guaranteed here, each asserted in the test suite: dirty
+ * equals clean plus accrued, exactly, by construction; a coupon rate equal
+ * to the yield implies a clean price of exactly 100 on a coupon date; price
+ * is strictly decreasing in yield; and the price/yield round trip returns
+ * the original yield to within 1e-10.
+ */
 public final class BondPricer {
 
     public static final double ROUND_TRIP_TOLERANCE = 1e-10;
@@ -81,7 +93,8 @@ public final class BondPricer {
 
         PricingResult result = new PricingResult(
                 ts.id(), settlement, clean, accrued, dirty, yield,
-                risk.macaulayDuration(), risk.modifiedDuration(), risk.dv01(), risk.convexity(), cfs);
+                risk.macaulayDuration(), risk.modifiedDuration(), risk.dv01(), risk.convexity(),
+                RiskMeasures.weightedAverageLife(cfs, m), cfs);
         result.assertPriceIdentity(ROUND_TRIP_TOLERANCE);
         return result;
     }

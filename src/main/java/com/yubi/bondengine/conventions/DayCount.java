@@ -3,6 +3,19 @@ package com.yubi.bondengine.conventions;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 
+/**
+ * Day-count conventions: the contractual rule for converting a pair of dates
+ * into a fraction of a year.
+ *
+ * <p>The highest-risk correctness surface in the engine. On 1bn notional at
+ * 8%, one mis-counted day is roughly 219,000 of interest. Each convention is
+ * implemented against its written definition and verified in DayCountTest
+ * against hand-computed values rather than against another implementation.
+ *
+ * <p>Sealed on purpose: the compiler proves that every switch over
+ * conventions is exhaustive, so adding one cannot silently fall through a
+ * default branch.
+ */
 public sealed interface DayCount {
 
     double yearFraction(LocalDate start, LocalDate end, AccrualContext ctx);

@@ -29,6 +29,19 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/**
+ * Reproducibility, asserted rather than claimed.
+ *
+ * <p>A valuation that cannot be reproduced six months later during an audit
+ * is worthless however accurate it was when it was computed. So identical
+ * inputs producing identical outputs is treated here as a first-class system
+ * invariant with its own tests, not as an incidental property of the
+ * arithmetic.
+ *
+ * <p>Three distinct things are checked: that a full pipeline run is byte-
+ * stable against a committed golden hash, that output does not depend on the
+ * ambient locale, and that no valuation code reads the system clock.
+ */
 class DeterminismTest {
 
     private static final LocalDate VALUATION_DATE = LocalDate.of(2026, 6, 15);

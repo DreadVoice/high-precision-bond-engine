@@ -11,6 +11,18 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 
+/**
+ * Writes valuations as JSON.
+ *
+ * <p>Hand-rolled on purpose: a JSON library would be the engine's only
+ * runtime dependency, and this is forty lines.
+ *
+ * <p>Every number is formatted with Locale.ROOT. That is not pedantry: under
+ * a locale that uses a decimal comma, String.format emits 100,25 and the
+ * output silently becomes unparseable on a reviewer's machine while
+ * remaining perfectly valid on the author's. Locale is part of the
+ * reproducibility surface.
+ */
 public final class JsonResultWriter {
 
     private static final String NUM = "%.10f";
@@ -47,6 +59,7 @@ public final class JsonResultWriter {
             number(sb, "modifiedDuration", r.modifiedDuration());
             number(sb, "dv01", r.dv01());
             number(sb, "convexity", r.convexity());
+            number(sb, "weightedAverageLife", r.weightedAverageLife());
             sb.append("      \"cashFlows\": [\n");
             List<CashFlow> flows = r.cashFlows();
             for (int k = 0; k < flows.size(); k++) {
@@ -57,7 +70,9 @@ public final class JsonResultWriter {
                         .append("\"accrualEnd\": \"").append(cf.accrualEnd()).append("\", ")
                         .append("\"coupon\": ").append(fmt(cf.couponAmount())).append(", ")
                         .append("\"principal\": ").append(fmt(cf.principalAmount())).append(", ")
-                        .append("\"periodsFromSettle\": ").append(fmt(cf.periodsFromSettle()))
+                        .append("\"periodsFromSettle\": ").append(fmt(cf.periodsFromSettle())).append(", ")
+                        .append("\"couponRate\": ").append(fmt(cf.couponRate())).append(", ")
+                        .append("\"outstandingNotional\": ").append(fmt(cf.outstandingNotional()))
                         .append("}").append(k == flows.size() - 1 ? "\n" : ",\n");
             }
             sb.append("      ]\n");
