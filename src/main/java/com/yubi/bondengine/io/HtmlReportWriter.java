@@ -2,7 +2,7 @@ package com.yubi.bondengine.io;
 
 import com.yubi.bondengine.domain.PricingResult;
 import com.yubi.bondengine.domain.TermSheet;
-import com.yubi.bondengine.elasticity.ConstantElasticityDemand;
+import com.yubi.bondengine.elasticity.DemandAnalysis;
 import com.yubi.bondengine.elasticity.DemandCurve;
 import com.yubi.bondengine.elasticity.ElasticityCalculator;
 import com.yubi.bondengine.pricing.BondPricer;
@@ -27,6 +27,11 @@ import java.util.Locale;
  * <p>The price/yield chart is the useful one: it shows the downward slope
  * and the convexity of the curve, so the two headline invariants are visible
  * rather than merely asserted.
+ *
+ * <p>The demand section is drawn per instrument from supplied placement
+ * data, and is omitted entirely when none was supplied. An earlier version
+ * drew one hardcoded curve for every portfolio, which looked like analysis
+ * and was decoration: the same picture appeared whatever was priced.
  */
 public final class HtmlReportWriter {
 
@@ -44,8 +49,14 @@ public final class HtmlReportWriter {
     private HtmlReportWriter() {
     }
 
-    public static void write(Path path, LocalDate valuationDate, List<TermSheet> sheets, List<PricingResult> results) {
-        String html = render(valuationDate, sheets, results);
+    public static void write(Path path, LocalDate valuationDate, List<TermSheet> sheets,
+                             List<PricingResult> results) {
+        write(path, valuationDate, sheets, results, List.of());
+    }
+
+    public static void write(Path path, LocalDate valuationDate, List<TermSheet> sheets,
+                             List<PricingResult> results, List<DemandAnalysis> demand) {
+        String html = render(valuationDate, sheets, results, demand);
         try {
             Path parent = path.getParent();
             if (parent != null) {
@@ -58,6 +69,11 @@ public final class HtmlReportWriter {
     }
 
     static String render(LocalDate valuationDate, List<TermSheet> sheets, List<PricingResult> results) {
+        return render(valuationDate, sheets, results, List.of());
+    }
+
+    static String render(LocalDate valuationDate, List<TermSheet> sheets, List<PricingResult> results,
+                         List<DemandAnalysis> demand) {
         StringBuilder body = new StringBuilder(8192);
 
         body.append("<table><thead><tr>")
@@ -95,7 +111,9 @@ public final class HtmlReportWriter {
             body.append(priceYieldChart(ts, valuationDate, r));
         }
 
-        body.append(elasticityChart());
+        if (!demand.isEmpty()) {
+            body.append(demandSection(demand));
+        }
 
         return """
                 <!DOCTYPE html>
@@ -232,11 +250,44 @@ public final class HtmlReportWriter {
                 num(centre * 100.0, 4), num(r.cleanPrice(), 6));
     }
 
-    private static String elasticityChart() {
-        DemandCurve demand = new ConstantElasticityDemand(1.0e6, 1.8);
-        double lo = 90.0;
-        double hi = 110.0;
-        int n = 41;
+    private static String demandSection(List<DemandAnalysis> demand) {
+        StringBuilder out = new StringBuilder(2048);
+        out.append("<h2>Placement demand</h2>");
+        out.append("<table><thead><tr>")
+                .append("<th>Instrument</th><th>Model</th><th>Offer</th><th>Elasticity</th>")
+                .append("<th>Baseline volume</th><th>Revenue at offer</th><th>Revenue-max price</th>")
+                .append("</tr></thead><tbody>");
+        for (DemandAnalysis d : demand) {
+            out.append("<tr>")
+                    .append("<td class=\"id\">").append(esc(d.bondId())).append("</td>")
+                    .append("<td>").append(esc(d.model().name())).append("</td>")
+                    .append(cell(d.offerPrice(), 6))
+                    .append(cell(d.elasticity(), 4))
+                    .append(cell(d.baselineVolume(), 0))
+                    .append(cell(d.revenueAtOffer(), 0))
+                    .append("<td>")
+                    .append(d.interiorRevenueOptimum() ? num(d.revenueMaximisingPrice(), 4)
+                            : esc("none, " + d.revenueDirection()))
+                    .append("</td>")
+                    .append("</tr>");
+        }
+        out.append("</tbody></table>");
+        out.append("<p class=\"note\">Elasticity is recomputed from the calibrated curve, not echoed "
+                + "from the input. Under constant elasticity revenue is monotone in price, so no "
+                + "revenue-maximising price exists and none is reported.</p>");
+
+        int charted = Math.min(MAX_CHARTED_BONDS, demand.size());
+        for (int i = 0; i < charted; i++) {
+            out.append(revenueChart(demand.get(i)));
+        }
+        return out.toString();
+    }
+
+    private static String revenueChart(DemandAnalysis analysis) {
+        DemandCurve curve = analysis.curve();
+        double lo = analysis.offerPrice() * 0.6;
+        double hi = analysis.offerPrice() * 1.4;
+        int n = 61;
 
         double[] prices = new double[n];
         double[] revenues = new double[n];
@@ -245,7 +296,7 @@ public final class HtmlReportWriter {
         for (int i = 0; i < n; i++) {
             double p = lo + (hi - lo) * i / (n - 1.0);
             prices[i] = p;
-            revenues[i] = ElasticityCalculator.revenue(demand, p);
+            revenues[i] = ElasticityCalculator.revenue(curve, p);
             rMin = Math.min(rMin, revenues[i]);
             rMax = Math.max(rMax, revenues[i]);
         }
@@ -259,27 +310,37 @@ public final class HtmlReportWriter {
                     .append(num(sy(revenues[i], yLo, yHi), 2)).append(' ');
         }
 
-        double e = ElasticityCalculator.elasticity(demand, 100.0);
+        double markX = sx(analysis.offerPrice(), lo, hi);
+        double markY = sy(analysis.revenueAtOffer(), yLo, yHi);
+
+        String caption = analysis.interiorRevenueOptimum()
+                ? "Revenue peaks at an offer price of %s per 100.".formatted(
+                        num(analysis.revenueMaximisingPrice(), 4))
+                : "Elasticity %s at the offer price, so %s and revenue has no interior maximum."
+                        .formatted(num(analysis.elasticity(), 4), analysis.revenueDirection());
 
         return """
-                <h2>Placement demand: revenue against offer price</h2>
+                <h3>%s: revenue against offer price</h3>
                 <figure>
                 <svg viewBox="0 0 %d %d" role="img" aria-label="Revenue against offer price">
                 <line class="axis" x1="%d" y1="%d" x2="%d" y2="%d"/>
                 <line class="axis" x1="%d" y1="%d" x2="%d" y2="%d"/>
                 <polyline class="curve" points="%s"/>
+                <circle class="mark" cx="%s" cy="%s" r="4"/>
                 <text class="tick" x="%d" y="%d" text-anchor="middle">offer price per 100</text>
                 </svg>
-                <figcaption>Constant-elasticity demand, elasticity %s at par. Elasticity above 1
-                means a price cut raises total revenue, so revenue falls as price rises.</figcaption>
+                <figcaption>%s The marked point is the valued clean price, where the curve is
+                calibrated to the supplied baseline volume.</figcaption>
                 </figure>
                 """.formatted(
+                esc(analysis.bondId()),
                 SVG_W, SVG_H,
                 PLOT_X, PLOT_Y, PLOT_X, PLOT_Y + PLOT_H,
                 PLOT_X, PLOT_Y + PLOT_H, PLOT_X + PLOT_W, PLOT_Y + PLOT_H,
                 pts.toString().trim(),
+                num(markX, 2), num(markY, 2),
                 PLOT_X + PLOT_W / 2, SVG_H - 6,
-                num(e, 4));
+                caption);
     }
 
     private static double sx(double v, double lo, double hi) {

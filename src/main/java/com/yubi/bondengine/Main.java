@@ -4,8 +4,11 @@ import com.yubi.bondengine.batch.BatchPricer;
 import com.yubi.bondengine.batch.BondBatch;
 import com.yubi.bondengine.domain.PricingResult;
 import com.yubi.bondengine.domain.TermSheet;
+import com.yubi.bondengine.elasticity.DemandAnalysis;
+import com.yubi.bondengine.elasticity.DemandSpec;
 import com.yubi.bondengine.io.AmortizationCsvLoader;
 import com.yubi.bondengine.io.CouponScheduleCsvLoader;
+import com.yubi.bondengine.io.ElasticityCsvLoader;
 import com.yubi.bondengine.io.HtmlReportWriter;
 import com.yubi.bondengine.io.JsonResultWriter;
 import com.yubi.bondengine.io.MarketDataCsvLoader;
@@ -92,17 +95,59 @@ public final class Main {
             priced.add(ts);
         }
 
+        List<DemandAnalysis> demand = analyseDemand(opts, priced, results);
+
         printTable(results);
+        if (!demand.isEmpty()) {
+            printDemandTable(demand);
+        }
         verifyInvariants(priced, results, valuationDate);
         reportThroughput(priced, valuationDate, results);
 
         Path jsonPath = outDir.resolve("valuations.json");
         Path htmlPath = outDir.resolve("report.html");
-        JsonResultWriter.write(jsonPath, results);
-        HtmlReportWriter.write(htmlPath, valuationDate, priced, results);
+        JsonResultWriter.write(jsonPath, results, demand);
+        HtmlReportWriter.write(htmlPath, valuationDate, priced, results, demand);
 
         System.out.printf(Locale.ROOT, "%nwrote %s%nwrote %s%n", jsonPath, htmlPath);
         return EXIT_OK;
+    }
+
+    private static List<DemandAnalysis> analyseDemand(Map<String, String> opts,
+                                                      List<TermSheet> priced,
+                                                      List<PricingResult> results) {
+        if (!opts.containsKey("elasticity")) {
+            return List.of();
+        }
+        List<String> ids = new ArrayList<>(priced.size());
+        for (TermSheet ts : priced) {
+            ids.add(ts.id());
+        }
+        Map<String, DemandSpec> specs =
+                ElasticityCsvLoader.loadFor(Path.of(opts.get("elasticity")), ids);
+
+        List<DemandAnalysis> out = new ArrayList<>(results.size());
+        for (PricingResult r : results) {
+            DemandSpec spec = specs.get(r.bondId());
+            if (spec != null) {
+                out.add(DemandAnalysis.of(spec, r.cleanPrice()));
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    private static void printDemandTable(List<DemandAnalysis> demand) {
+        System.out.printf(Locale.ROOT, "%n%-14s %-20s %10s %10s %18s %16s%n",
+                "INSTRUMENT", "DEMAND MODEL", "OFFER", "ELASTICITY", "REVENUE AT OFFER", "REVENUE-MAX");
+        System.out.println("-".repeat(93));
+        for (DemandAnalysis d : demand) {
+            String best = d.interiorRevenueOptimum()
+                    ? String.format(Locale.ROOT, "%16.4f", d.revenueMaximisingPrice())
+                    : String.format(Locale.ROOT, "%16s", "none, monotone");
+            System.out.printf(Locale.ROOT, "%-14s %-20s %10.6f %10.4f %18.0f %s%n",
+                    truncate(d.bondId(), 14), d.model().name(), d.offerPrice(), d.elasticity(),
+                    d.revenueAtOffer(), best);
+        }
     }
 
     private static void printTable(List<PricingResult> results) {
@@ -225,7 +270,9 @@ public final class Main {
 
                 Usage:
                   java -jar bond-engine.jar --termsheets <csv> --marketdata <csv> \\
-                                            --valuation-date <YYYY-MM-DD> [--out <dir>]
+                                            --valuation-date <YYYY-MM-DD> [--out <dir>] \\
+                                            [--coupon-schedule <csv>] [--amortization <csv>] \\
+                                            [--elasticity <csv>]
 
                 Options:
                   --termsheets      <path>  CSV of instrument term sheets (required)
@@ -233,11 +280,12 @@ public final class Main {
                   --valuation-date  <date>  ISO-8601 settlement date (required, never defaulted)
                   --coupon-schedule <path>  CSV of step-up coupon steps (optional)
                   --amortization    <path>  CSV of principal repayment tranches (optional)
+                  --elasticity      <path>  CSV of placement demand per instrument (optional)
                   --out             <dir>   Output directory, default 'out'
                   --help                    Print this message
 
                 Outputs:
-                  <out>/valuations.json     Full valuations including cash-flow schedules
+                  <out>/valuations.json     Full valuations, cash-flow schedules and demand analysis
                   <out>/report.html         Self-contained report with price/yield charts
                 """);
     }

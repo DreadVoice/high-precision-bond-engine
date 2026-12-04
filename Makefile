@@ -11,18 +11,34 @@ IMAGE    := yubi-bond-engine:1.0.0
 
 run:
 	$(MVN) -q package -DskipTests
-	java -jar $(JAR) 		--termsheets $(SAMPLES)/termsheets.csv 		--marketdata $(SAMPLES)/marketdata.csv 		--valuation-date $(VAL_DATE) 		--out $(OUT)
+	java -jar $(JAR) \
+		--termsheets $(SAMPLES)/termsheets.csv \
+		--marketdata $(SAMPLES)/marketdata.csv \
+		--elasticity $(SAMPLES)/elasticity.csv \
+		--valuation-date $(VAL_DATE) \
+		--out $(OUT)
 
 test:
 	$(MVN) test
 
 benchmark-data:
 	$(MVN) -q package -DskipTests
-	java -jar $(JAR) 		--termsheets $(BENCHDIR)/termsheets.csv 		--marketdata $(BENCHDIR)/marketdata.csv 		--coupon-schedule $(BENCHDIR)/coupon-schedule.csv 		--amortization $(BENCHDIR)/amortization.csv 		--valuation-date 2026-12-07 		--out $(OUT)/benchmark
+	java -jar $(JAR) \
+		--termsheets $(BENCHDIR)/termsheets.csv \
+		--marketdata $(BENCHDIR)/marketdata.csv \
+		--coupon-schedule $(BENCHDIR)/coupon-schedule.csv \
+		--amortization $(BENCHDIR)/amortization.csv \
+		--elasticity $(BENCHDIR)/elasticity.csv \
+		--valuation-date 2026-12-07 \
+		--out $(OUT)/benchmark
 
 psu-data:
 	$(MVN) -q package -DskipTests
-	java -jar $(JAR) 		--termsheets $(BENCHDIR)/psu-termsheets.csv 		--marketdata $(BENCHDIR)/psu-marketdata.csv 		--valuation-date 2026-12-04 		--out $(OUT)/psu
+	java -jar $(JAR) \
+		--termsheets $(BENCHDIR)/psu-termsheets.csv \
+		--marketdata $(BENCHDIR)/psu-marketdata.csv \
+		--valuation-date 2026-12-04 \
+		--out $(OUT)/psu
 
 bench:
 	$(MVN) -q install -DskipTests
@@ -36,7 +52,15 @@ docker-run: docker-build
 	docker run --rm $(IMAGE)
 
 verify-timing:
-	@start=$$(date +%s); 	docker build --no-cache -t $(IMAGE) . > /dev/null && 	docker run --rm $(IMAGE) > /dev/null; 	end=$$(date +%s); 	elapsed=$$((end - start)); 	echo "cold build + run: $${elapsed}s (mandate: 180s)"; 	if [ $$elapsed -gt 180 ]; then echo "OVER BUDGET"; exit 1; else echo "within budget"; fi
+	@start=$$(date +%s); \
+	docker build --no-cache -t $(IMAGE) . > /dev/null && \
+	docker run --rm $(IMAGE) > /dev/null; \
+	end=$$(date +%s); \
+	elapsed=$$((end - start)); \
+	echo "cold build + run: $${elapsed}s (mandate: 180s)"; \
+	if [ $$elapsed -gt 180 ]; \
+	then echo "OVER BUDGET"; exit 1; \
+	else echo "within budget"; fi
 
 golden: run
 	@python -c "import hashlib,pathlib; h=hashlib.sha256(pathlib.Path('$(OUT)/valuations.json').read_bytes()).hexdigest(); pathlib.Path('tests/resources/golden/sample-run.sha256').write_text(h+chr(10)); print('golden sha256:', h)"

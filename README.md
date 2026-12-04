@@ -229,19 +229,20 @@ unknown columns are ignored.
 Percent-versus-decimal is the most common ingestion error in rates systems, so
 the loader insists rather than guesses.
 
-Two optional files describe non-bullet structures. Both are joined on
-`bond_id`, and a row naming an instrument that is not in the portfolio fails
-the load: the comfortable failure mode is to ignore the orphan row and price a
+Three optional files extend the portfolio beyond plain bullet bonds. All are
+joined on `bond_id`, and a row naming an instrument that is not in the
+portfolio fails the load: the comfortable failure mode is to ignore the orphan row and price a
 step-up note as a plain bond with nothing in the output to say so.
 
 ```sh
-java -jar target/bond-engine-1.0.0.jar   --termsheets <csv> --marketdata <csv> --valuation-date <YYYY-MM-DD>   [--coupon-schedule <csv>] [--amortization <csv>] [--out <dir>]
+java -jar target/bond-engine-1.0.0.jar   --termsheets <csv> --marketdata <csv> --valuation-date <YYYY-MM-DD>   [--coupon-schedule <csv>] [--amortization <csv>] [--elasticity <csv>]   [--out <dir>]
 ```
 
 | File | Columns | Notes |
 |---|---|---|
 | `coupon-schedule.csv` | `bond_id`, `start_date`, `end_date`, `rate` | step-up steps; must be contiguous and span issue to maturity |
 | `amortization.csv` | `bond_id`, `date`, `principal_fraction` | fractions of original face; must sum to exactly 1.0, last date is maturity |
+| `elasticity.csv` | `bond_id`, `demand_model`, `price_elasticity_of_demand`, `baseline_demand_volume` | demand curve for revenue analysis |
 
 Row order in either file does not matter. `rate` and `principal_fraction` are
 decimal fractions, consistent with `coupon_rate`.
@@ -254,10 +255,50 @@ ignored, so CCIL and FRED files load unedited. Observations more than a week
 apart are refused, because averaging those into one term structure produces a
 curve that never existed.
 
+---
+
+## Demand and revenue analysis
+
+`elasticity.csv` turns a point elasticity into a demand curve, so the engine
+can report revenue at the offer price and whether a revenue-maximising price
+exists.
+
+`price_elasticity_of_demand` is required to be **negative**, the published
+convention: demand falls as price rises. A positive value is refused rather
+than silently read as a magnitude. `baseline_demand_volume` is the volume
+expected at the reference price, and the reference price used is the
+instrument's own valued clean price, so the curve is anchored to the valuation
+rather than to a hardcoded par.
+
+`demand_model` is required, with no default, because a single elasticity and a
+single volume pin one point and one slope but not a curve:
+
+| Model | Form | Revenue behaviour |
+|---|---|---|
+| `CONSTANT_ELASTICITY` | `q = A·p^(−e)` | revenue goes as `p^(1−e)`, strictly monotone, so there is **no interior optimum**; reported as `null` |
+| `LINEAR` | `q = a − b·p` | interior maximum at `p* = p₀(1+e)/(2e)` |
+
+The two calibrations agree at the reference point and diverge away from it, so
+defaulting the model would be a quiet choice of answer. Where an interior
+optimum exists it is located by golden-section search on the fitted curve,
+which is model-agnostic, and cross-checked against the linear closed form.
+Because the maximum is smooth, derivative-free search resolves it only to about
+sqrt(machine epsilon) relatively; the test asserts 1e-5, not 1e-12, and says
+why.
+
+The elasticity reported in the output is **recomputed numerically from the
+calibrated curve**, never echoed from the input, so a calibration error shows
+up as a mismatch instead of being hidden.
+
+Omitting `--elasticity` leaves `valuations.json` byte-identical: the `demand`
+key is absent rather than present and empty, and the HTML report omits the
+section rather than rendering an empty one.
+
 ## Output
 
 - `out/valuations.json`: full valuations including cash-flow schedules, each
-  flow carrying the coupon rate and outstanding notional that produced it
+  flow carrying the coupon rate and outstanding notional that produced it, plus
+  a `demand` array when `--elasticity` is supplied
 - `out/report.html`: self-contained report with price/yield and demand curves,
   inline SVG, no JavaScript, no CDN
 

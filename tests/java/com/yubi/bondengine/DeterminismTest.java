@@ -2,6 +2,9 @@ package com.yubi.bondengine;
 
 import com.yubi.bondengine.domain.PricingResult;
 import com.yubi.bondengine.domain.TermSheet;
+import com.yubi.bondengine.elasticity.DemandAnalysis;
+import com.yubi.bondengine.elasticity.DemandSpec;
+import com.yubi.bondengine.io.ElasticityCsvLoader;
 import com.yubi.bondengine.io.JsonResultWriter;
 import com.yubi.bondengine.io.MarketDataCsvLoader;
 import com.yubi.bondengine.io.MarketQuote;
@@ -138,7 +141,35 @@ class DeterminismTest {
                 case CLEAN_PRICE -> BondPricer.priceFromCleanPrice(ts, VALUATION_DATE, q.value());
             });
         }
-        return JsonResultWriter.render(results);
+        Map<String, DemandSpec> specs = ElasticityCsvLoader.load(resource("/sample/elasticity.csv"));
+        List<DemandAnalysis> demand = new ArrayList<>(results.size());
+        for (PricingResult r : results) {
+            DemandSpec spec = specs.get(r.bondId());
+            assertTrue(spec != null, "sample data must supply demand for every instrument: " + r.bondId());
+            demand.add(DemandAnalysis.of(spec, r.cleanPrice()));
+        }
+        return JsonResultWriter.render(results, demand);
+    }
+
+    @Test
+    @DisplayName("INVARIANT: with no demand input the JSON is byte-identical to the no-demand build")
+    void omittingDemandLeavesValuationOutputUnchanged() throws Exception {
+        List<TermSheet> termSheets = TermSheetCsvLoader.load(resource("/sample/termsheets.csv"));
+        Map<String, MarketQuote> quotes = MarketDataCsvLoader.load(resource("/sample/marketdata.csv"));
+
+        List<PricingResult> results = new ArrayList<>(termSheets.size());
+        for (TermSheet ts : termSheets) {
+            MarketQuote q = quotes.get(ts.id());
+            results.add(switch (q.type()) {
+                case YIELD -> BondPricer.priceFromYield(ts, VALUATION_DATE, q.value());
+                case CLEAN_PRICE -> BondPricer.priceFromCleanPrice(ts, VALUATION_DATE, q.value());
+            });
+        }
+
+        assertEquals(JsonResultWriter.render(results), JsonResultWriter.render(results, List.of()),
+                "an empty demand list must not change a single byte of the valuation output");
+        assertTrue(!JsonResultWriter.render(results).contains("demand"),
+                "the demand key must be absent, not present and empty");
     }
 
     private static Path resource(String name) throws URISyntaxException {

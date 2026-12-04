@@ -2,6 +2,7 @@ package com.yubi.bondengine.io;
 
 import com.yubi.bondengine.domain.CashFlow;
 import com.yubi.bondengine.domain.PricingResult;
+import com.yubi.bondengine.elasticity.DemandAnalysis;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -17,6 +18,18 @@ import java.util.Locale;
  * <p>Hand-rolled on purpose: a JSON library would be the engine's only
  * runtime dependency, and this is forty lines.
  *
+ * <p>revenueMaximisingPrice is null where the demand model has no interior
+ * optimum. Under constant elasticity revenue is monotone in price, so the
+ * search returns whichever end of its bracket it was handed, and emitting
+ * that boundary as a number would read like an answer. A consumer that only
+ * looks at this field gets null rather than a fabricated price.
+ *
+ * <p>The demand block is emitted only when placement demand was supplied.
+ * With no demand input the output is byte-identical to a run of this engine
+ * before demand analysis existed, which is what lets one golden hash cover
+ * both cases and makes an accidental change to the core valuation output
+ * impossible to hide behind a new feature.
+ *
  * <p>Every number is formatted with Locale.ROOT. That is not pedantry: under
  * a locale that uses a decimal comma, String.format emits 100,25 and the
  * output silently becomes unparseable on a reviewer's machine while
@@ -31,7 +44,11 @@ public final class JsonResultWriter {
     }
 
     public static void write(Path path, List<PricingResult> results) {
-        String json = render(results);
+        write(path, results, List.of());
+    }
+
+    public static void write(Path path, List<PricingResult> results, List<DemandAnalysis> demand) {
+        String json = render(results, demand);
         try {
             Path parent = path.getParent();
             if (parent != null) {
@@ -44,6 +61,10 @@ public final class JsonResultWriter {
     }
 
     public static String render(List<PricingResult> results) {
+        return render(results, List.of());
+    }
+
+    public static String render(List<PricingResult> results, List<DemandAnalysis> demand) {
         StringBuilder sb = new StringBuilder(1024 * results.size());
         sb.append("{\n  \"valuations\": [\n");
         for (int i = 0; i < results.size(); i++) {
@@ -78,8 +99,38 @@ public final class JsonResultWriter {
             sb.append("      ]\n");
             sb.append("    }").append(i == results.size() - 1 ? "\n" : ",\n");
         }
+        if (demand.isEmpty()) {
+            sb.append("  ]\n}\n");
+            return sb.toString();
+        }
+
+        sb.append("  ],\n  \"demand\": [\n");
+        for (int i = 0; i < demand.size(); i++) {
+            DemandAnalysis d = demand.get(i);
+            sb.append("    {\n");
+            field(sb, "bondId", d.bondId());
+            field(sb, "model", d.model().name());
+            number(sb, "offerPrice", d.offerPrice());
+            number(sb, "baselineVolume", d.baselineVolume());
+            number(sb, "elasticity", d.elasticity());
+            number(sb, "revenueAtOffer", d.revenueAtOffer());
+            flag(sb, "elastic", d.elastic());
+            if (d.interiorRevenueOptimum()) {
+                number(sb, "revenueMaximisingPrice", d.revenueMaximisingPrice());
+            } else {
+                sb.append("      \"revenueMaximisingPrice\": null,\n");
+            }
+            flag(sb, "interiorRevenueOptimum", d.interiorRevenueOptimum());
+            field(sb, "revenueDirection", d.revenueDirection());
+            sb.setLength(sb.length() - 2);
+            sb.append("\n    }").append(i == demand.size() - 1 ? "\n" : ",\n");
+        }
         sb.append("  ]\n}\n");
         return sb.toString();
+    }
+
+    private static void flag(StringBuilder sb, String name, boolean value) {
+        sb.append("      \"").append(name).append("\": ").append(value).append(",\n");
     }
 
     private static void field(StringBuilder sb, String name, String value) {

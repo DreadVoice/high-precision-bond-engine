@@ -157,6 +157,58 @@ The invariants added with the feature, each asserted in
 Each of these refusals names the offending value, because a file that loads and
 prices slightly wrong is worse than one that does not load.
 
+## Demand and revenue analysis on the supplied instruments
+
+Run with `--elasticity tests/resources/benchmark/elasticity.csv`. The reference
+price for each curve is the instrument's own valued clean price from Run 1, so
+the calibration is anchored to the valuation and not to par.
+
+| Instrument | Offer | Elasticity | Revenue at offer | Revenue-maximising price |
+|---|---|---|---|---|
+| `INE002A08534` | 99.791674 | 1.4500 | 4,989,583,697 | none, monotone |
+| `IN0020220151` | 100.674766 | 0.8500 | 251,686,915,055 | none, monotone |
+| `INE115A07QW1` | 96.834883 | 1.9000 | 968,348,830 | none, monotone |
+| `INE238A08468` | 99.652620 | 2.1000 | 1,494,789,302 | none, monotone |
+
+Every row says "none, monotone", and that is the result rather than a missing
+feature. The supplied data gives a point elasticity and a volume and nothing
+else, which under the constant-elasticity reading makes revenue proportional to
+`p^(1-e)`: strictly monotone, with no interior maximum anywhere. Reporting a
+price here would mean reporting a search bracket bound, which an earlier version
+of the JSON writer did, quoting 49.4157730478 for an instrument whose revenue
+function has no turning point. It now emits `null` alongside
+`interiorRevenueOptimum: false`.
+
+The elasticity column is recomputed from the calibrated curve, not echoed, and
+matches the input to all four displayed decimals, which is the check that the
+calibration is right.
+
+### Why the model column changes the answer
+
+Reading the same four rows as linear demand instead, calibrated to the same
+point and the same slope:
+
+| Instrument | Elasticity | Linear `p*` | Revenue at `p*` | Revenue at offer |
+|---|---|---|---|---|
+| `INE002A08534` | 1.45 | 84.306759 | 5,163,788,993 | 4,989,583,700 |
+| `IN0020220151` | 0.85 | 109.557834 | 253,352,490,173 | 251,686,915,000 |
+| `INE115A07QW1` | 1.90 | 73.900305 | 1,071,554,429 | 968,348,830 |
+| `INE238A08468` | 2.10 | 73.553124 | 1,710,110,140 | 1,494,789,300 |
+
+Both readings fit the supplied point exactly, and they disagree by 15 to 26
+points of price about where revenue peaks. `IN0020220151` is the clearest case:
+it is inelastic at 0.85, so the linear reading says raise the price toward
+109.56, while the constant-elasticity reading says raise it without limit. This
+is why `demand_model` is a required column: defaulting it would be choosing one
+of these answers on the counterparty's behalf without saying so.
+
+The sample portfolio (`tests/resources/sample/elasticity.csv`) exercises the
+other branch, mixing both models, and the golden-section search is asserted
+against the closed form `p* = p0(1+e)/(2e)` to 1e-5. That tolerance is not
+slack: the maximum is smooth, so its second derivative vanishes there and a
+derivative-free search on a `double` objective cannot resolve the argmax better
+than about sqrt(machine epsilon) relatively, whatever the iteration count.
+
 ## JMH throughput benchmarks
 
 Measured on JDK 26 (build 26+35-2893), 16 logical processors, Windows 11, with
@@ -258,10 +310,26 @@ Final image 457MB. Container output is identical to the host run, including
 build environments, which is the point of pinning the toolchain.
 
 Note that a re-pull on a slower network would add to the 53s figure; the margin
-to the mandate is roughly 3x, and `./run.sh` (no container, ~4s) remains the
+to the mandate is roughly 3x, and `./run.sh` (no container, 6.6-7.5s from `mvn clean`) remains the
 documented primary entry point.
 
 Re-verified after the step-up and amortization work: 52s for `docker build
 --no-cache` plus run with base images already pulled, output identical to the
 host. The CI job that enforces the 180s budget passes; the job that failed was
 the test job, for an unrelated reason recorded in the write-up's audit log.
+
+Re-verified again after the elasticity work, with `--elasticity` added to the
+image's `CMD`: **85s** for `--no-cache` build plus run. That is well outside the
+spread of the three runs above, and the cause is the `.mvn/maven.config` added
+for registry rate limiting, which makes the resolver retry with backoff rather
+than fail fast on a transient refusal during `dependency:go-offline`. The figure
+quoted in the write-up is therefore the range 52-85s, not the best run. The
+margin to the 180s mandate is roughly 2x at the worse end.
+
+Determinism across build environments, measured on this run: the container
+(Linux, Temurin JDK 21) and the host (Windows 11, JDK 26) both produce
+`valuations.json` hashing to
+`17048af8850c920d681069a2da9b49ea520211859bc31c22ec781aec2ab2badb`, which is the
+golden hash. Byte-identical output across two operating systems and two JDK
+major versions is a stronger claim than the golden test alone makes, since that
+test only pins the output against itself on one machine.

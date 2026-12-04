@@ -20,5 +20,6 @@ COPY tests/resources/sample/ ./data/
 ENTRYPOINT ["java", "-jar", "/app/bond-engine.jar"]
 CMD ["--termsheets", "/app/data/termsheets.csv", \
      "--marketdata", "/app/data/marketdata.csv", \
+     "--elasticity", "/app/data/elasticity.csv", \
      "--valuation-date", "2026-06-15", \
      "--out", "/app/out"]
