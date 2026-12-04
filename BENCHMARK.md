@@ -318,13 +318,52 @@ Re-verified after the step-up and amortization work: 52s for `docker build
 host. The CI job that enforces the 180s budget passes; the job that failed was
 the test job, for an unrelated reason recorded in the write-up's audit log.
 
-Re-verified again after the elasticity work, with `--elasticity` added to the
-image's `CMD`: **85s** for `--no-cache` build plus run. That is well outside the
-spread of the three runs above, and the cause is the `.mvn/maven.config` added
-for registry rate limiting, which makes the resolver retry with backoff rather
-than fail fast on a transient refusal during `dependency:go-offline`. The figure
-quoted in the write-up is therefore the range 52-85s, not the best run. The
-margin to the 180s mandate is roughly 2x at the worse end.
+### Re-timed after the elasticity work
+
+The first re-measurement after adding `--elasticity` to the image's `CMD` came
+back at 85s, well outside the 50-54s spread above. I attributed that to the
+`.mvn/maven.config` added for registry rate limiting, on the theory that the
+resolver now retries with backoff instead of failing fast. **That attribution
+was wrong**, and timing it settled the question.
+
+Seven cold builds, `--no-cache`, base images present, Docker 29.1.3 on WSL2
+Ubuntu. Variant A is the Dockerfile as committed; variant B is byte-identical
+except that `COPY .mvn/ ./.mvn/` is removed, so the resolver runs on its stock
+retry settings:
+
+| Run | Variant | Build | Run | Total |
+|---|---|---|---|---|
+| A1 | with `.mvn` | 115s | 1s | **116s** |
+| A2 | with `.mvn` | 90s | 1s | **91s** |
+| A3 | with `.mvn` | 78s | 1s | **79s** |
+| A4 | with `.mvn` | 77s | 1s | **78s** |
+| B1 | without | 79s | 1s | **80s** |
+| B2 | without | 76s | 1s | **77s** |
+| B3 | without | 79s | 1s | **80s** |
+
+The config makes no measurable difference: 78-79s with it against 77-80s
+without, which is inside the run-to-run noise. The two slow runs are the first
+two of the series, not the two that carry the config.
+
+Where the time actually goes, measured by building a Dockerfile truncated
+immediately after `dependency:go-offline`:
+
+| Step | Time |
+|---|---|
+| `dependency:go-offline` (deps-only build) | 73s, 70s |
+| Compile, package, runtime stage, image assembly | the remaining 6-9s |
+
+So roughly 90% of a cold build is Maven resolving and downloading the plugin and
+dependency tree over the network, and almost none of it is this project's code.
+That is also why the figure moves: it tracks network conditions on the day, and
+the earlier 50-54s measurements are not reproducible on the current machine
+state. Nothing in the project got slower.
+
+**The figure quoted in the write-up is therefore 77-116s**, the full observed
+range including the slow first runs, rather than the best run or the old 52s.
+The margin to the 180s mandate is about 1.6x at the worst observed run and 2.3x
+at the steady state. The right remediation, if that margin ever mattered, is to
+vendor the dependencies or warm a layer cache, not to touch the engine.
 
 Determinism across build environments, measured on this run: the container
 (Linux, Temurin JDK 21) and the host (Windows 11, JDK 26) both produce

@@ -1,7 +1,8 @@
 # Problem 1: High-Precision Bond Pricing Engine
 
-**Candidate Name:** [FILL]
-**Institution & Roll Identifier:** [FILL: VIT, roll number]
+**Candidate Name:** Akashkrishna Chouhdary
+**NeoPAT ID:** A3M1R5H7
+**Institution & Roll Identifier:** Vellore Institute of Technology Bhopal, 23BCE11110
 **GitHub Repository Link:** https://github.com/DreadVoice/high-precision-bond-engine
 **Target Commit Hash:** [FILL: SHA]
 
@@ -16,7 +17,7 @@ tick. On 1bn at 8%, one mis-counted day is ~219,000 of interest; "approximately 
 
 Supply term sheets and quotes as CSV plus an explicit valuation date; receive
 prices, accrued interest, YTM, risk sensitivities and cash-flow schedules as JSON
-and an HTML report. An optional elasticity file adds revenue analysis.
+and an HTML report. An elasticity file adds revenue analysis.
 `demand_model` is required: a point elasticity pins a point and a slope, not a
 curve, and the constant-elasticity reading has no interior revenue optimum,
 reported as `null` not a search bound.
@@ -56,7 +57,7 @@ sequential scan the JIT unrolls.
 
 Tested: par exact to 1e-10 under every convention; `dirty == clean + accrued` to
 1e-12; price strictly decreasing in yield; round-trip parity to 1e-10 over 400
-instruments; positive convexity; analytic sensitivities matching
+instruments; analytic sensitivities matching
 finite differences; batch matching the reference to 1e-12; discount factors
 strictly decreasing, so forwards stay positive; byte-identical output against a
 golden hash.
@@ -71,13 +72,13 @@ front and back stubs; end-of-month rolls through February, leap and not; 30/360 
 
 ## 6. Empirical Benchmarks & Performance Metrics
 
-From `mvn clean`: **6.6-7.5s**; cold container build and run **52-85s**,
+From `mvn clean`: **6.6-7.5s**; cold container build and run **77-116s**,
 against the 3-minute mandate.
 
 JMH (JDK 26, 16 cores, 512MB heap): 100,000 bonds of 2.64M flows
 at **6.05M valuations/s**, 6.26ns per discounted flow, **9.69x** the
 per-bond reference. Yield inversion 5.9us on a 49-flow 24-year bond. Smaller
-portfolios are noise-dominated; see `BENCHMARK.md`.
+portfolios are noise-dominated (`BENCHMARK.md`).
 
 ## 7. Trade-Off Analysis & Scalability Limits
 
@@ -92,7 +93,7 @@ O(periods) per bond, dominates that solve; caching removes it.
 
 ## 8. AI Assistance Audit Log
 
-**Tools:** Claude Opus (Claude Code) for scaffolding, tests and docs; domain
+**Tools:** Claude Opus for scaffolding, tests and docs; domain
 mathematics hand-specified and independently verified.
 
 **Case 1.** An AI-authored test asserted DV01 matches a 1bp reprice to
@@ -106,5 +107,5 @@ reachable at some negative yield. Fix: assert a negative yield that round-trips,
 plus a target beyond the solver's domain floor.
 
 **Case 3.** The AI-generated JMH module declared its annotation processor in
-`provided` scope, which JDK 23 stopped honouring: the build passed, and only
+`provided` scope, which JDK 23 stopped honouring: the build passed; only
 running it revealed `BenchmarkList` missing. Likewise `run.sh` at mode 644, exit 126 in CI.
