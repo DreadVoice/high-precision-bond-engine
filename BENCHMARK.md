@@ -309,15 +309,6 @@ Final image 457MB. Container output is identical to the host run, including
 `GOI-8-2029` pricing to exactly `100.000000`: the par invariant holds across
 build environments, which is the point of pinning the toolchain.
 
-Note that a re-pull on a slower network would add to the 53s figure; the margin
-to the mandate is roughly 3x, and `./run.sh` (no container, 6.6-7.5s from `mvn clean`) remains the
-documented primary entry point.
-
-Re-verified after the step-up and amortization work: 52s for `docker build
---no-cache` plus run with base images already pulled, output identical to the
-host. The CI job that enforces the 180s budget passes; the job that failed was
-the test job, for an unrelated reason recorded in the write-up's audit log.
-
 ### Re-timed after the elasticity work
 
 The first re-measurement after adding `--elasticity` to the image's `CMD` came
@@ -359,16 +350,105 @@ That is also why the figure moves: it tracks network conditions on the day, and
 the earlier 50-54s measurements are not reproducible on the current machine
 state. Nothing in the project got slower.
 
-**The figure quoted in the write-up is therefore 77-116s**, the full observed
-range including the slow first runs, rather than the best run or the old 52s.
-The margin to the 180s mandate is about 1.6x at the worst observed run and 2.3x
-at the steady state. The right remediation, if that margin ever mattered, is to
-vendor the dependencies or warm a layer cache, not to touch the engine.
+**The figure quoted in the write-up is therefore 77-121s**, the full observed
+range across eight cold builds including the slow first runs and the pinned
+build below, rather than the best run or the old 52s. The margin to the 180s
+mandate is about 1.5x at the worst observed run and 2.3x at the steady state.
+The right remediation, if that margin ever mattered, is to vendor the
+dependencies or warm a layer cache, not to touch the engine.
 
-Determinism across build environments, measured on this run: the container
-(Linux, Temurin JDK 21) and the host (Windows 11, JDK 26) both produce
-`valuations.json` hashing to
-`17048af8850c920d681069a2da9b49ea520211859bc31c22ec781aec2ab2badb`, which is the
-golden hash. Byte-identical output across two operating systems and two JDK
-major versions is a stronger claim than the golden test alone makes, since that
-test only pins the output against itself on one machine.
+### Determinism across build environments
+
+The golden test pins `valuations.json` against a recorded hash, but on one
+machine only, so by itself it cannot distinguish a deterministic engine from a
+consistent one. Three independent environments were run against the same inputs:
+
+| Environment | OS | JDK | `valuations.json` sha256 |
+|---|---|---|---|
+| Host | Windows 11 | 26 (build 26+35-2893) | `17048af8...2ab2badb` |
+| Container | Linux (Temurin base) | 21.0.13.1+2 | `17048af8...2ab2badb` |
+| WSL2, native | Ubuntu 26.04 | 21.0.13.1+2 | `17048af8...2ab2badb` |
+
+All three produce
+`17048af8850c920d681069a2da9b49ea520211859bc31c22ec781aec2ab2badb`, the golden
+hash: byte-identical output across two operating systems and two JDK major
+versions. That is the claim the single-machine golden test cannot make on its
+own, and it is what the single-threaded float reductions and the explicit
+valuation date are for.
+
+### Entry points verified
+
+The three documented entry points had never all been exercised on one machine,
+because the Windows host has the JDK but no `make`, and WSL had `make` but no
+JDK. With a Temurin 21 and Maven 3.9.16 installed under `$HOME/.local` in WSL
+(no root needed), all of them now run end to end:
+
+| Entry point | Environment | Result |
+|---|---|---|
+| `make run` | WSL2, GNU Make 4.4.1 | prices 7 instruments, golden hash |
+| `make test` | WSL2 | 172 tests pass |
+| `make clean`, and 10 targets under `make -n` | WSL2 | all parse and run |
+| `./run.sh` | WSL2 | golden hash |
+| `.\run.ps1` | Windows host | prices 7 instruments |
+| `java -jar` direct | Windows host, container | golden hash |
+
+One thing this does *not* prove: `run.sh` and `test.sh` show as mode 777 under
+WSL because `/mnt/d` is a DrvFs mount that reports every file that way, so the
+listing says nothing about the recorded git mode. The executable bit set by
+`git update-index --chmod=+x` is proved only by CI checking the tree out on a
+clean Ubuntu runner, which is what caught the original exit 126.
+
+### Base images pinned by digest
+
+Both `FROM` lines originally named mutable tags, `maven:3.9.9-eclipse-temurin-21`
+and `eclipse-temurin:21-jre`. A tag is a moving pointer, so the same Dockerfile
+could build against a different JDK patch next week while the write-up claimed a
+reproducible toolchain. Both are now pinned to the digest they resolved to, with
+the tag kept alongside for readability:
+
+| Stage | Tag | Digest |
+|---|---|---|
+| build | `maven:3.9.9-eclipse-temurin-21` | `sha256:3a4ab3276a087bf276f79cae96b1af04f53731bec53fb2e651aca79e4b10211e` |
+| runtime | `eclipse-temurin:21-jre` | `sha256:6685f53f44eb3e4878625c6995e05384066e9d400df2eb18fcc7888740492ec7` |
+
+Verified by a cold `--no-cache` build against the pinned Dockerfile: the runtime
+reports Temurin 21.0.13.1+2 and `valuations.json` still hashes to
+`17048af8850c920d681069a2da9b49ea520211859bc31c22ec781aec2ab2badb`, the golden
+hash. That build took 121s, again the first of a series and again consistent with
+the network-bound picture above rather than with anything the pinning changed.
+
+Note that a re-pull on a slower network would add to the 53s figure, and
+`./run.sh` (no container) remains the documented primary entry point. Its own
+timing is split by cache state in the next section, because the single figure
+the write-up used to quote was measured on a warm Maven cache and understated
+what a fresh clone pays.
+
+## Host build, warm against cold Maven cache
+
+The write-up originally quoted 3.8s end-to-end, which was an incremental build;
+that was corrected to 6.6-7.5s from `mvn clean`. Both figures were measured
+against this machine's populated `~/.m2`, so neither describes what a grader
+cloning the repository experiences. Re-measured with `-Dmaven.repo.local`
+pointed at an empty directory, which is what a fresh clone sees:
+
+| Scenario | Runs | Time |
+|---|---|---|
+| `mvn clean package` + price, warm local repository | 2 | 7.9s, 8.0s |
+| `mvn clean package` + price, empty local repository | 2 | **45.9s, 69.1s** |
+| `mvn clean test` (full 172-test suite), empty local repository | 1 | **41.3s** |
+
+A fresh clone therefore pays roughly 6 to 9 times the warm figure, and the
+resolved local repository is 22MB. The spread between the two cold runs, 46s
+against 69s for identical work, is the same network variance that dominates the
+container builds; it is not measurement noise in the build itself.
+
+That the cold full test suite (41.3s) came in under the cold package build
+(69.1s) is not a contradiction. Both download the same 22MB, and which one looks
+slower depends only on network conditions at the time, which is the point: at
+this scale the figure measures the network, not the project. Compilation and the
+172 tests together account for a few seconds of either number.
+
+Re-verified after the step-up and amortization work: 52s for `docker build
+--no-cache` plus run with base images already pulled, output identical to the
+host. The CI job that enforces the 180s budget passes; the job that failed was
+the test job, for an unrelated reason recorded in the write-up's audit log.

@@ -39,7 +39,7 @@ Present value of remaining flows, time in **coupon periods** not years:
 
 `P = Σ cᵢ(1 + y/m)^(−nᵢ)`, `nᵢ = (1 − w) + (i − 1)`
 
-`w` the elapsed fraction of the current period under its own day count.
+`w` the elapsed fraction of the current period under its day count.
 Load-bearing: in year space a semi-annual bond settling on a
 coupon date discounts by (actual days)/365, not 0.5, so par fails in the
 eighth decimal; in period space exponents are exactly 1, 2, 3, and par holds
@@ -50,14 +50,14 @@ fallback bracketed by strict monotonicity of PV in yield, since Newton diverges 
 sealed interface, so the compiler proves every dispatch exhaustive.
 
 Throughput path: the portfolio flattens into **struct-of-arrays**, amounts and
-exponents in two contiguous `double[]` plus an offset index, so the hot loop is a
+exponents in two contiguous `double[]` with an offset index, so the hot loop is a
 sequential scan the JIT unrolls.
 
 ## 5. Invariants, Concurrency & Edge Conditions
 
 Tested: par exact to 1e-10 under every convention; `dirty == clean + accrued` to
 1e-12; price strictly decreasing in yield; round-trip parity to 1e-10 over 400
-instruments; analytic sensitivities matching
+instruments; sensitivities matching
 finite differences; batch matching the reference to 1e-12; discount factors
 strictly decreasing, so forwards stay positive; byte-identical output against a
 golden hash.
@@ -67,18 +67,18 @@ summation breaks bit-reproducibility. The valuation date is always
 explicit, and a static test fails the build if any source reads the clock.
 
 Edge cases: zero-coupon and negative yields; settlement a day before maturity;
-front and back stubs; end-of-month rolls through February, leap and not; 30/360 US end-of-February divergence; step-up coupons; amortizing principal, where par generalises to the outstanding balance.
+front and back stubs; end-of-month rolls through February; 30/360 US end-of-February divergence; step-up coupons; amortizing principal, where par generalises to the outstanding balance.
 **172 tests passing.**
 
 ## 6. Empirical Benchmarks & Performance Metrics
 
-From `mvn clean`: **6.6-7.5s**; cold container build and run **77-116s**,
-against the 3-minute mandate.
+From `mvn clean`: **6.6-8.0s** warm, **46-69s** on an empty Maven cache;
+container cold build and run **77-121s**, against the 3-minute mandate.
 
 JMH (JDK 26, 16 cores, 512MB heap): 100,000 bonds of 2.64M flows
 at **6.05M valuations/s**, 6.26ns per discounted flow, **9.69x** the
-per-bond reference. Yield inversion 5.9us on a 49-flow 24-year bond. Smaller
-portfolios are noise-dominated (`BENCHMARK.md`).
+per-bond reference. Yield inversion 5.9us on a 49-flow bond. Small portfolios are
+noise-dominated (`BENCHMARK.md`).
 
 ## 7. Trade-Off Analysis & Scalability Limits
 

@@ -14,6 +14,9 @@ a declining notional is tracked through the schedule instead of assumed away.
 
 **Java 21 · Maven · zero runtime dependencies.**
 
+Requires a JDK 21 or newer and Maven 3.9 on `PATH`, or Docker alone for the
+container route. Verified on JDK 21.0.13.1 and JDK 26, on Windows and Linux.
+
 ---
 
 ## One-command execution
@@ -30,14 +33,18 @@ make run            # GNU Make
 make docker-run     # hermetic container build and run
 ```
 
-Measured locally: **3.8 seconds** for a warm build and full run, against the
-3-minute mandate. `make verify-timing` times a cold `docker build --no-cache`
-plus run and fails if it exceeds 180 seconds.
+Measured end to end against the 3-minute mandate: **6.6 to 8.0s** from
+`mvn clean` with a populated Maven cache, **46 to 69s** with an empty one, which
+is what a fresh clone pays, and **77 to 121s** for a cold container build plus
+run. The spread is network-bound; `dependency:go-offline` alone accounts for
+about 90% of a cold container build. `make verify-timing` times a cold
+`docker build --no-cache` plus run and fails if it exceeds 180 seconds. Figures
+and method are in `BENCHMARK.md`.
 
 The full test suite is a separate command, deliberately:
 
 ```sh
-./test.sh           # or: make test   (158 tests)
+./test.sh           # or: make test   (172 tests)
 ```
 
 ### Why tests are not in the container build
@@ -55,7 +62,7 @@ resolution on the critical path for no evaluation benefit. The suite runs via
 yubi-challenge/
 ├── README.md                  architectural flow and run commands
 ├── SUBMISSION.md              technical write-up
-├── Dockerfile                 multi-stage, pinned, production container
+├── Dockerfile                 multi-stage, base images pinned by digest
 ├── Makefile                   run / test / bench / verify-timing / golden
 ├── run.sh, run.ps1, test.sh   Make-free entry points
 ├── pom.xml                    exact versions, enforcer bans dynamic ones
