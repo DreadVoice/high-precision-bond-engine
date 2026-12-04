@@ -260,3 +260,8 @@ build environments, which is the point of pinning the toolchain.
 Note that a re-pull on a slower network would add to the 53s figure; the margin
 to the mandate is roughly 3x, and `./run.sh` (no container, ~4s) remains the
 documented primary entry point.
+
+Re-verified after the step-up and amortization work: 52s for `docker build
+--no-cache` plus run with base images already pulled, output identical to the
+host. The CI job that enforces the 180s budget passes; the job that failed was
+the test job, for an unrelated reason recorded in the write-up's audit log.
