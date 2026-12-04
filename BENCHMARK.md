@@ -157,6 +157,91 @@ The invariants added with the feature, each asserted in
 Each of these refusals names the offending value, because a file that loads and
 prices slightly wrong is worse than one that does not load.
 
+## JMH throughput benchmarks
+
+Measured on JDK 26 (build 26+35-2893), 16 logical processors, Windows 11, with
+each fork pinned to a fixed 512MB heap. Two forks per configuration, three
+warmup and five measurement iterations of two seconds each, `Blackhole` on every
+result. Raw output in `benchmarks/jmh-result.json`.
+
+```sh
+make bench          # or: cd benchmarks && mvn package && java -jar target/benchmarks.jar
+```
+
+Portfolios are randomly generated from a fixed seed (42), semi-annual ACT/ACT,
+maturities spread from six months to twenty-five years, which averages 26 to 33
+cash flows per bond rather than the 8 in the sample portfolio. Per-bond figures
+are therefore not comparable with the indicative number the CLI prints on the
+sample data; per-cash-flow figures are.
+
+| Benchmark | Bonds | Cash flows | ops/s | Error | Bond valuations/s | ns per bond | ns per cash flow |
+|---|---|---|---|---|---|---|---|
+| `batchVectorised` | 10 | 333 | 325,211.9 | 66.2% | 3,252,119 | 307.5 | 9.23 |
+| `batchVectorised` | 1,000 | 26,128 | 4,139.1 | 62.4% | 4,139,141 | 241.6 | 9.25 |
+| `batchVectorised` | 100,000 | 2,638,638 | 60.5 | 16.1% | 6,053,700 | 165.2 | 6.26 |
+| `perBondReference` | 10 | 333 | 25,637.8 | 10.3% | 256,378 | 3,900.5 | 117.13 |
+| `perBondReference` | 1,000 | 26,128 | 549.5 | 53.7% | 549,463 | 1,820.0 | 69.66 |
+| `perBondReference` | 100,000 | 2,638,638 | 6.2 | 34.2% | 624,700 | 1,600.8 | 60.67 |
+
+Headline figure: **6.05M bond valuations per second** on a 100,000-bond
+portfolio of 2.64M cash flows, at **6.26ns per discounted cash flow**, which is
+**9.69x** the per-bond reference path.
+
+### What the error bars mean
+
+The small-portfolio scores carry 62 to 66 percent error and should not be
+quoted as performance numbers. The cause is structural rather than mysterious:
+at ten bonds one operation is three microseconds of work, so scheduler jitter
+and nursery churn from the `double[n]` result array allocated per call dominate
+the measurement. The 100,000-bond configuration does 16 milliseconds of work per
+operation and lands at 16 percent, which is the only configuration here worth
+drawing a conclusion from. Reporting all three with their intervals is more
+useful than reporting the flattering one without.
+
+### Vectorised against reference
+
+The speedup is not constant across portfolio size (12.68x, 7.53x, 9.69x), and
+the reason is in the last column rather than in the vectorised path. The
+reference path regenerates each bond's schedule on every call, which costs
+117ns per cash flow at ten bonds and amortises down to 61ns at 100,000 as the
+JIT warms. The vectorised path does that work once in `BondBatch.of` and then
+scans flat arrays.
+
+### The memory-bandwidth wall is not where section 7 of the write-up expected
+
+Per-cash-flow cost was predicted to degrade once the cash-flow arrays stopped
+fitting in cache. At 100,000 bonds the two `double[]` arrays total roughly 42MB,
+far past any L3, and the cost per cash flow did not degrade: it *improved*, from
+9.25ns at 26 thousand flows to 6.26ns at 2.64 million. The sequential scan is
+evidently prefetching well enough that bandwidth is not yet the binding
+constraint, and the smaller configurations were paying per-call overhead that
+the large one amortises away.
+
+So the honest statement is that the bandwidth wall sits above this scale, not at
+it. The remediations listed in the write-up (cache-resident blocking, the Vector
+API, parallelising across bonds) remain the right ordered list for when it does
+bind, but nothing measured here establishes that they are needed yet. The
+write-up has been corrected to say so.
+
+### Yield solve latency
+
+| Benchmark | Reported | Error |
+|---|---|---|
+| `yieldFromPrice` | 5.600 us | 5.5% |
+| `yieldFromPrice` | 5.938 us | 7.8% |
+| `yieldFromPrice` | 5.939 us | 15.9% |
+
+All three configurations invert the same instrument, a 24-year semi-annual bond
+with 49 remaining cash flows, since the benchmark prices `portfolio.get(0)` and
+the seed is fixed; the three rows are effectively independent repeats, which is
+why they agree to within six percent where the batch figures do not.
+
+Roughly six microseconds for a Newton inversion of 49 cash flows is dominated
+not by the three to four iterations but by `CashFlowBuilder.build`, which
+regenerates the schedule on entry. That is the same O(periods) per bond per
+settlement cost identified in the write-up's scalability section, and it is the
+one concrete caching opportunity the measurements point at.
+
 ## Container verification
 
 Measured in WSL2 Ubuntu, Docker 29.1.3:

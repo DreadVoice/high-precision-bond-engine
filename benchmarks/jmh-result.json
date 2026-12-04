@@ -1,0 +1,571 @@
+[
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "com.yubi.bondengine.bench.PricingBenchmark.batchVectorised",
+        "mode" : "thrpt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "C:\\Program Files\\Java\\jdk-26\\bin\\java.exe",
+        "jvmArgs" : [
+            "-Xms512m",
+            "-Xmx512m"
+        ],
+        "jdkVersion" : "26",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "26+35-2893",
+        "warmupIterations" : 3,
+        "warmupTime" : "2 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 5,
+        "measurementTime" : "2 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "portfolioSize" : "10"
+        },
+        "primaryMetric" : {
+            "score" : 325211.9123850692,
+            "scoreError" : 215228.3790582342,
+            "scoreConfidence" : [
+                109983.533326835,
+                540440.2914433033
+            ],
+            "scorePercentiles" : {
+                "0.0" : 198401.34683070358,
+                "50.0" : 249358.51475472935,
+                "90.0" : 536505.1034041306,
+                "95.0" : 537354.7932205884,
+                "99.0" : 537354.7932205884,
+                "99.9" : 537354.7932205884,
+                "99.99" : 537354.7932205884,
+                "99.999" : 537354.7932205884,
+                "99.9999" : 537354.7932205884,
+                "100.0" : 537354.7932205884
+            },
+            "scoreUnit" : "ops/s",
+            "rawData" : [
+                [
+                    261257.23114923545,
+                    284253.72850621573,
+                    528857.8950560098,
+                    537354.7932205884,
+                    520212.1871762742
+                ],
+                [
+                    221815.396535494,
+                    237459.79836022327,
+                    231555.3966196286,
+                    198401.34683070358,
+                    230951.35039631897
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "com.yubi.bondengine.bench.PricingBenchmark.batchVectorised",
+        "mode" : "thrpt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "C:\\Program Files\\Java\\jdk-26\\bin\\java.exe",
+        "jvmArgs" : [
+            "-Xms512m",
+            "-Xmx512m"
+        ],
+        "jdkVersion" : "26",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "26+35-2893",
+        "warmupIterations" : 3,
+        "warmupTime" : "2 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 5,
+        "measurementTime" : "2 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "portfolioSize" : "1000"
+        },
+        "primaryMetric" : {
+            "score" : 4139.141433359648,
+            "scoreError" : 2581.1478888645183,
+            "scoreConfidence" : [
+                1557.9935444951293,
+                6720.2893222241655
+            ],
+            "scorePercentiles" : {
+                "0.0" : 2444.7282410955972,
+                "50.0" : 3072.788973685647,
+                "90.0" : 6738.604119294395,
+                "95.0" : 6742.588398551323,
+                "99.0" : 6742.588398551323,
+                "99.9" : 6742.588398551323,
+                "99.99" : 6742.588398551323,
+                "99.999" : 6742.588398551323,
+                "99.9999" : 6742.588398551323,
+                "100.0" : 6742.588398551323
+            },
+            "scoreUnit" : "ops/s",
+            "rawData" : [
+                [
+                    2882.9111279571775,
+                    2930.635371136083,
+                    4764.889047646703,
+                    6702.745605982047,
+                    6742.588398551323
+                ],
+                [
+                    5834.8616302815135,
+                    2444.7282410955972,
+                    3068.6247443455118,
+                    3076.9532030257815,
+                    2942.4769635747325
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "com.yubi.bondengine.bench.PricingBenchmark.batchVectorised",
+        "mode" : "thrpt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "C:\\Program Files\\Java\\jdk-26\\bin\\java.exe",
+        "jvmArgs" : [
+            "-Xms512m",
+            "-Xmx512m"
+        ],
+        "jdkVersion" : "26",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "26+35-2893",
+        "warmupIterations" : 3,
+        "warmupTime" : "2 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 5,
+        "measurementTime" : "2 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "portfolioSize" : "100000"
+        },
+        "primaryMetric" : {
+            "score" : 60.53724732546749,
+            "scoreError" : 9.722651730109835,
+            "scoreConfidence" : [
+                50.81459559535766,
+                70.25989905557732
+            ],
+            "scorePercentiles" : {
+                "0.0" : 43.06562663178351,
+                "50.0" : 61.896166335308585,
+                "90.0" : 65.11663539968113,
+                "95.0" : 65.13948227835633,
+                "99.0" : 65.13948227835633,
+                "99.9" : 65.13948227835633,
+                "99.99" : 65.13948227835633,
+                "99.999" : 65.13948227835633,
+                "99.9999" : 65.13948227835633,
+                "100.0" : 65.13948227835633
+            },
+            "scoreUnit" : "ops/s",
+            "rawData" : [
+                [
+                    65.13948227835633,
+                    64.91101349160436,
+                    61.837364639130854,
+                    61.95496803148632,
+                    64.69378812734624
+                ],
+                [
+                    60.821725440561174,
+                    62.31668922696994,
+                    61.3933290907049,
+                    59.2384862967312,
+                    43.06562663178351
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "com.yubi.bondengine.bench.PricingBenchmark.perBondReference",
+        "mode" : "thrpt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "C:\\Program Files\\Java\\jdk-26\\bin\\java.exe",
+        "jvmArgs" : [
+            "-Xms512m",
+            "-Xmx512m"
+        ],
+        "jdkVersion" : "26",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "26+35-2893",
+        "warmupIterations" : 3,
+        "warmupTime" : "2 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 5,
+        "measurementTime" : "2 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "portfolioSize" : "10"
+        },
+        "primaryMetric" : {
+            "score" : 25637.753426841544,
+            "scoreError" : 2629.8295489425714,
+            "scoreConfidence" : [
+                23007.92387789897,
+                28267.582975784117
+            ],
+            "scorePercentiles" : {
+                "0.0" : 22088.519596633425,
+                "50.0" : 25732.246904748095,
+                "90.0" : 28270.100770264962,
+                "95.0" : 28416.511805063008,
+                "99.0" : 28416.511805063008,
+                "99.9" : 28416.511805063008,
+                "99.99" : 28416.511805063008,
+                "99.999" : 28416.511805063008,
+                "99.9999" : 28416.511805063008,
+                "100.0" : 28416.511805063008
+            },
+            "scoreUnit" : "ops/s",
+            "rawData" : [
+                [
+                    22088.519596633425,
+                    25423.764726352398,
+                    25685.18682161184,
+                    23979.136592208117,
+                    26582.343306266463
+                ],
+                [
+                    28416.511805063008,
+                    26952.401457082542,
+                    26588.001384071074,
+                    25779.306987884353,
+                    24882.361591242236
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "com.yubi.bondengine.bench.PricingBenchmark.perBondReference",
+        "mode" : "thrpt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "C:\\Program Files\\Java\\jdk-26\\bin\\java.exe",
+        "jvmArgs" : [
+            "-Xms512m",
+            "-Xmx512m"
+        ],
+        "jdkVersion" : "26",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "26+35-2893",
+        "warmupIterations" : 3,
+        "warmupTime" : "2 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 5,
+        "measurementTime" : "2 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "portfolioSize" : "1000"
+        },
+        "primaryMetric" : {
+            "score" : 549.4629769251302,
+            "scoreError" : 295.14093047571106,
+            "scoreConfidence" : [
+                254.32204644941913,
+                844.6039074008413
+            ],
+            "scorePercentiles" : {
+                "0.0" : 272.0902390766234,
+                "50.0" : 630.8797939301085,
+                "90.0" : 725.4965962950437,
+                "95.0" : 726.6804059574599,
+                "99.0" : 726.6804059574599,
+                "99.9" : 726.6804059574599,
+                "99.99" : 726.6804059574599,
+                "99.999" : 726.6804059574599,
+                "99.9999" : 726.6804059574599,
+                "100.0" : 726.6804059574599
+            },
+            "scoreUnit" : "ops/s",
+            "rawData" : [
+                [
+                    272.0902390766234,
+                    312.9584879283376,
+                    279.4961708527269,
+                    500.49165063045467,
+                    714.8423093332979
+                ],
+                [
+                    712.99178072834,
+                    713.3191368838444,
+                    698.8288796853941,
+                    562.9307081748228,
+                    726.6804059574599
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "com.yubi.bondengine.bench.PricingBenchmark.perBondReference",
+        "mode" : "thrpt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "C:\\Program Files\\Java\\jdk-26\\bin\\java.exe",
+        "jvmArgs" : [
+            "-Xms512m",
+            "-Xmx512m"
+        ],
+        "jdkVersion" : "26",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "26+35-2893",
+        "warmupIterations" : 3,
+        "warmupTime" : "2 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 5,
+        "measurementTime" : "2 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "portfolioSize" : "100000"
+        },
+        "primaryMetric" : {
+            "score" : 6.247228690061542,
+            "scoreError" : 2.133870536885126,
+            "scoreConfidence" : [
+                4.113358153176415,
+                8.381099226946668
+            ],
+            "scorePercentiles" : {
+                "0.0" : 3.262451144794107,
+                "50.0" : 6.852534318524784,
+                "90.0" : 7.178824368109658,
+                "95.0" : 7.181961899404845,
+                "99.0" : 7.181961899404845,
+                "99.9" : 7.181961899404845,
+                "99.99" : 7.181961899404845,
+                "99.999" : 7.181961899404845,
+                "99.9999" : 7.181961899404845,
+                "100.0" : 7.181961899404845
+            },
+            "scoreUnit" : "ops/s",
+            "rawData" : [
+                [
+                    3.262451144794107,
+                    3.941333642859402,
+                    7.150586586452976,
+                    6.792027770078799,
+                    6.688845604625777
+                ],
+                [
+                    6.866683679692946,
+                    7.181961899404845,
+                    6.841549374411168,
+                    6.863519262638398,
+                    6.88332793565701
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "com.yubi.bondengine.bench.PricingBenchmark.yieldFromPrice",
+        "mode" : "thrpt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "C:\\Program Files\\Java\\jdk-26\\bin\\java.exe",
+        "jvmArgs" : [
+            "-Xms512m",
+            "-Xmx512m"
+        ],
+        "jdkVersion" : "26",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "26+35-2893",
+        "warmupIterations" : 3,
+        "warmupTime" : "2 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 5,
+        "measurementTime" : "2 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "portfolioSize" : "10"
+        },
+        "primaryMetric" : {
+            "score" : 178567.9958830862,
+            "scoreError" : 9901.34810795117,
+            "scoreConfidence" : [
+                168666.64777513503,
+                188469.34399103737
+            ],
+            "scorePercentiles" : {
+                "0.0" : 168697.60706866585,
+                "50.0" : 176850.01854124054,
+                "90.0" : 188449.91627127636,
+                "95.0" : 188538.32191819174,
+                "99.0" : 188538.32191819174,
+                "99.9" : 188538.32191819174,
+                "99.99" : 188538.32191819174,
+                "99.999" : 188538.32191819174,
+                "99.9999" : 188538.32191819174,
+                "100.0" : 188538.32191819174
+            },
+            "scoreUnit" : "ops/s",
+            "rawData" : [
+                [
+                    188538.32191819174,
+                    176371.52907155367,
+                    176896.47347859605,
+                    172037.5122498939,
+                    184521.03806821897
+                ],
+                [
+                    187654.26544903804,
+                    174493.26274759535,
+                    176803.56360388506,
+                    168697.60706866585,
+                    179666.38517522367
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "com.yubi.bondengine.bench.PricingBenchmark.yieldFromPrice",
+        "mode" : "thrpt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "C:\\Program Files\\Java\\jdk-26\\bin\\java.exe",
+        "jvmArgs" : [
+            "-Xms512m",
+            "-Xmx512m"
+        ],
+        "jdkVersion" : "26",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "26+35-2893",
+        "warmupIterations" : 3,
+        "warmupTime" : "2 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 5,
+        "measurementTime" : "2 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "portfolioSize" : "1000"
+        },
+        "primaryMetric" : {
+            "score" : 168405.50002105246,
+            "scoreError" : 13156.015271262859,
+            "scoreConfidence" : [
+                155249.4847497896,
+                181561.5152923153
+            ],
+            "scorePercentiles" : {
+                "0.0" : 155081.26952777518,
+                "50.0" : 165654.1176808234,
+                "90.0" : 181693.9992997355,
+                "95.0" : 181920.28489521967,
+                "99.0" : 181920.28489521967,
+                "99.9" : 181920.28489521967,
+                "99.99" : 181920.28489521967,
+                "99.999" : 181920.28489521967,
+                "99.9999" : 181920.28489521967,
+                "100.0" : 181920.28489521967
+            },
+            "scoreUnit" : "ops/s",
+            "rawData" : [
+                [
+                    162583.62694321244,
+                    181920.28489521967,
+                    165106.55096605717,
+                    174672.93223685856,
+                    166201.68439558963
+                ],
+                [
+                    155081.26952777518,
+                    164557.9057149607,
+                    160511.8255178452,
+                    179657.4289403781,
+                    173761.49107262807
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "com.yubi.bondengine.bench.PricingBenchmark.yieldFromPrice",
+        "mode" : "thrpt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "C:\\Program Files\\Java\\jdk-26\\bin\\java.exe",
+        "jvmArgs" : [
+            "-Xms512m",
+            "-Xmx512m"
+        ],
+        "jdkVersion" : "26",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "26+35-2893",
+        "warmupIterations" : 3,
+        "warmupTime" : "2 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 5,
+        "measurementTime" : "2 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "portfolioSize" : "100000"
+        },
+        "primaryMetric" : {
+            "score" : 168368.73440066152,
+            "scoreError" : 26753.958428966624,
+            "scoreConfidence" : [
+                141614.7759716949,
+                195122.69282962813
+            ],
+            "scorePercentiles" : {
+                "0.0" : 124765.76045007959,
+                "50.0" : 171673.11917109747,
+                "90.0" : 184030.6796608404,
+                "95.0" : 184053.86932764552,
+                "99.0" : 184053.86932764552,
+                "99.9" : 184053.86932764552,
+                "99.99" : 184053.86932764552,
+                "99.999" : 184053.86932764552,
+                "99.9999" : 184053.86932764552,
+                "100.0" : 184053.86932764552
+            },
+            "scoreUnit" : "ops/s",
+            "rawData" : [
+                [
+                    183821.97265959423,
+                    181802.5193431907,
+                    184053.86932764552,
+                    170426.8982244543,
+                    172919.34011774062
+                ],
+                [
+                    168210.20844310088,
+                    175862.55663881637,
+                    166367.49411614006,
+                    155456.72468585323,
+                    124765.76045007959
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    }
+]
+
+
