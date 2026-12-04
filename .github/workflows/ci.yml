@@ -20,7 +20,22 @@ jobs:
           cache: maven
 
       - name: Full test suite
-        run: mvn -B -ntp test
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/mvn.log"
+          for attempt in 1 2 3; do
+            if mvn -B -ntp test 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if ! grep -qE 'Could not transfer artifact|Too Many Requests|Connection reset|Connection timed out' "$log"; then
+              echo "::error::Maven failed for a reason other than artifact transfer. Not retrying."
+              exit 1
+            fi
+            echo "::warning::Artifact transfer failed on attempt ${attempt}/3, most likely Maven Central rate limiting. Backing off."
+            sleep $((attempt * 45))
+          done
+          echo "::error::Artifact resolution still failing after 3 attempts."
+          exit 1
 
       - name: End-to-end run on sample data
         run: ./run.sh

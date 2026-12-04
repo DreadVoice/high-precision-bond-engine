@@ -59,6 +59,7 @@ yubi-challenge/
 ├── Makefile                   run / test / bench / verify-timing / golden
 ├── run.sh, run.ps1, test.sh   Make-free entry points
 ├── pom.xml                    exact versions, enforcer bans dynamic ones
+├── .mvn/maven.config          resolver retry/backoff for registry rate limits
 ├── src/main/java/com/yubi/bondengine/
 │   ├── conventions/           day counts, frequency, roll, calendars
 │   ├── domain/                TermSheet, CashFlow, PricingResult, coupon

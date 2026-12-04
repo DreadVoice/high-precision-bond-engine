@@ -208,7 +208,7 @@ public final class HtmlReportWriter {
         }
 
         return """
-                <h2>%s &mdash; price / yield</h2>
+                <h2>%s: price / yield</h2>
                 <figure>
                 <svg viewBox="0 0 %d %d" role="img" aria-label="Clean price against yield for %s">
                 %s
@@ -262,7 +262,7 @@ public final class HtmlReportWriter {
         double e = ElasticityCalculator.elasticity(demand, 100.0);
 
         return """
-                <h2>Placement demand &mdash; revenue against offer price</h2>
+                <h2>Placement demand: revenue against offer price</h2>
                 <figure>
                 <svg viewBox="0 0 %d %d" role="img" aria-label="Revenue against offer price">
                 <line class="axis" x1="%d" y1="%d" x2="%d" y2="%d"/>
