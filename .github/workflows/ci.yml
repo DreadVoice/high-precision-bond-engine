@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  test:
+    name: Build, test and run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: "21"
+          distribution: temurin
+          cache: maven
+
+      - name: Full test suite
+        run: mvn -B -ntp test
+
+      - name: End-to-end run on sample data
+        run: ./run.sh
+
+      - name: Assert expected outputs exist
+        run: test -f out/valuations.json && test -f out/report.html
+
+  container:
+    name: Container build within budget
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cold build and run, timed against the 3-minute mandate
+        run: |
+          start=$(date +%s)
+          docker build --no-cache -t yubi-bond-engine:ci .
+          docker run --rm yubi-bond-engine:ci
+          end=$(date +%s)
+          elapsed=$((end - start))
+          echo "cold build + run: ${elapsed}s (mandate: 180s)"
+          if [ "$elapsed" -gt 180 ]; then
+            echo "::error::over the 3-minute budget"
+            exit 1
+          fi

@@ -1,0 +1,4 @@
+id,issue_date,maturity_date,coupon_rate,frequency,day_count,face_value,business_day_convention,end_of_month
+INE002A08534,2023-05-15,2028-05-15,0.0775,2,ACT/365,100000.00,MODIFIED_FOLLOWING,false
+IN0020220151,2023-02-06,2033-02-06,0.0726,2,30E/360,100.00,FOLLOWING,false
+INE115A07QW1,2025-06-01,2027-06-01,0,0,ACT/360,10000.00,UNADJUSTED,false

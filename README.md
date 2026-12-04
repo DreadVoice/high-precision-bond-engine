@@ -1,0 +1,235 @@
+# Yubi Engineering Campus Challenge — Problem 1
+
+## High-Precision Bond Pricing Engine
+
+A deterministic, high-throughput fixed-income pricing engine. Given instrument
+term sheets and market data, it produces clean and dirty prices, accrued
+interest, yield to maturity, full risk sensitivities and cash-flow schedules —
+and proves its own correctness through an invariant test suite rather than
+asserting it.
+
+**Java 21 · Maven · zero runtime dependencies.**
+
+---
+
+## One-command execution
+
+```sh
+./run.sh            # builds and prices the sample portfolio end-to-end
+```
+
+Equivalent entry points, all doing the same thing:
+
+```sh
+make run            # GNU Make
+./run.ps1           # PowerShell
+make docker-run     # hermetic container build and run
+```
+
+Measured locally: **3.8 seconds** for a warm build and full run, against the
+3-minute mandate. `make verify-timing` times a cold `docker build --no-cache`
+plus run and fails if it exceeds 180 seconds.
+
+The full test suite is a separate command, deliberately:
+
+```sh
+./test.sh           # or: make test   (122 tests)
+```
+
+### Why tests are not in the container build
+
+The mandate covers building and running *the solution* on sample data inside
+three minutes. Running the suite inside `docker build` would put JUnit
+resolution on the critical path for no evaluation benefit. The suite runs via
+`./test.sh`, in CI on every push, and is the thing to run first when reviewing.
+
+---
+
+## Repository layout
+
+```
+yubi-challenge/
+├── README.md                  architectural flow and run commands
+├── SUBMISSION.md              technical write-up
+├── Dockerfile                 multi-stage, pinned, production container
+├── Makefile                   run / test / bench / verify-timing / golden
+├── run.sh, run.ps1, test.sh   Make-free entry points
+├── pom.xml                    exact versions, enforcer bans dynamic ones
+├── src/main/java/com/yubi/bondengine/
+│   ├── conventions/           day counts, frequency, roll, calendars
+│   ├── domain/                TermSheet, CashFlow, PricingResult (records)
+│   ├── schedule/              coupon period generation, stubs, EOM
+│   ├── pricing/               discounting, accrual, solvers, risk measures
+│   ├── curves/                zero curve, log-linear DF interpolation
+│   ├── elasticity/            price elasticity of demand
+│   ├── batch/                 struct-of-arrays portfolio repricing
+│   ├── io/                    CSV loaders, JSON and HTML writers
+│   └── Main.java              CLI
+├── tests/
+│   ├── java/                  mirrors src packages
+│   └── resources/
+│       ├── sample/            sample term sheets and market data
+│       └── golden/            determinism hash
+└── benchmarks/                standalone JMH project (off the build path)
+```
+
+Maven's test roots are pointed at `tests/` rather than `src/test/java` to match
+the challenge's mandated schema.
+
+---
+
+## Architectural flow
+
+```
+termsheets.csv ──┐
+                 ├──> TermSheetCsvLoader ──> TermSheet (validated record)
+marketdata.csv ──┘                               │
+                                                  v
+                                        ScheduleGenerator
+                                   (backward from maturity, stubs, EOM)
+                                                  │
+                                                  v
+                                         CashFlowBuilder
+                              (remaining flows + accrued, in PERIOD space)
+                                                  │
+                        ┌─────────────────────────┼─────────────────────────┐
+                        v                         v                         v
+                  Discounting              YieldSolver                RiskMeasures
+               (price from yield)      (yield from price:          (duration, DV01,
+                                        Newton, Brent fallback)       convexity)
+                        │                         │                         │
+                        └─────────────────────────┼─────────────────────────┘
+                                                  v
+                                          PricingResult
+                                                  │
+                        ┌─────────────────────────┼─────────────────────────┐
+                        v                         v                         v
+                 JsonResultWriter          HtmlReportWriter            BondBatch
+                 (valuations.json)           (report.html)        (struct-of-arrays,
+                                                                   throughput path)
+```
+
+Layers import strictly downward. `conventions` and `domain` know nothing about
+pricing; `pricing` knows nothing about I/O.
+
+---
+
+## Guaranteed invariants
+
+Each of these is a law of the domain, asserted in the test suite, and most are
+re-checked at runtime so an out-of-sample file fails loudly rather than
+producing a quietly wrong report.
+
+| Invariant | Where it is proved |
+|---|---|
+| Coupon equal to yield prices to **exactly 100** on a coupon date, under every convention | `BondPricerInvariantTest.parPricingIsExact` |
+| `dirty == clean + accrued`, to 1e-12 | `PricingResult.assertPriceIdentity`, tested across a full period |
+| Price is **strictly** decreasing in yield, no exceptions | `priceStrictlyDecreasingInYield` (600 points) |
+| `yield(price(y)) == y` to 1e-10 | `roundTripParity` (400 randomised instruments, fixed seed) |
+| Convexity strictly positive; modified < Macaulay duration | `convexityPositive` |
+| Analytic duration matches a central finite difference | `RiskMeasuresTest` |
+| DV01 and convexity jointly reproduce an actual 1bp reprice to second order | `dv01AndConvexityReproduceOneBasisPointMove` |
+| Vectorised batch path matches the per-bond reference to 1e-12 | `BatchPricerTest` (250 randomised bonds) |
+| Discount factors strictly decreasing, so forward rates stay positive | `ZeroCurveTest` |
+| A full pipeline run is byte-identical to a committed golden hash | `DeterminismTest` |
+| Output is locale-independent | `outputIsLocaleIndependent` |
+| **No valuation code reads the system clock** | `noSourceFileReadsTheClock` (static scan of `src/`) |
+
+---
+
+## Design decisions worth knowing
+
+**Discounting happens in period space, not calendar-year space.** Each cash
+flow carries its distance from settlement measured in coupon periods. If time
+were measured in years, a semi-annual bond settling on a coupon date would
+discount its next coupon by (actual days)/365 — not exactly 0.5 — and the
+par-price invariant would fail in the eighth decimal. In period space the
+exponents are exactly 1, 2, 3, … and par holds to the last bit.
+
+**Validation lives in constructors.** `TermSheet` is a record that validates in
+its compact constructor, so "a TermSheet exists" means "a TermSheet is
+consistent". A class of edge cases becomes a type-level guarantee instead of a
+runtime check that might not fire.
+
+**Determinism is a design constraint, not a side effect.** The valuation date is
+always an explicit argument; no float reduction is parallelised, because
+floating-point addition is not associative; every map on an output path is
+insertion-ordered; every number is formatted with `Locale.ROOT`.
+
+**`double` throughout, `BigDecimal` only at the boundary.** Tolerance is declared
+(1e-10 on round-trip parity) and asserted. `BigDecimal` in the core would cost
+the vectorised path and buy nothing demonstrable.
+
+**Stubs are flagged structurally, not inferred.** Odd periods pay a prorated
+coupon. Detecting them by comparing period lengths is unreliable under
+conventions whose regular periods are not exactly `1/frequency` long, so
+`ScheduleGenerator` marks them explicitly.
+
+**GraalVM native-image was evaluated and rejected.** Peak throughput on the hot
+valuation loop depends on C2's profile-guided inlining and loop unrolling,
+which AOT forfeits; and native-image build time alone violates the 3-minute
+constraint. Startup latency, the thing AOT optimises, is irrelevant to a batch
+workload.
+
+---
+
+## Supported conventions
+
+**Day counts:** ACT/360, ACT/365F, 30/360 (Bond Basis, ISDA 4.16(f)), 30/360 US
+(SIA, with both end-of-February rules), 30E/360 (Eurobond), ACT/ACT ISMA.
+
+**Frequencies:** zero-coupon, annual, semi-annual, quarterly, monthly.
+
+**Roll conventions:** none, following, modified following, preceding, with an
+injectable holiday calendar. No holiday table is hardcoded — a baked-in
+calendar would be exactly the kind of over-fitted lookup the challenge
+disqualifies.
+
+**Irregular structures:** front stubs (explicit or implicit), back stubs,
+end-of-month rolls including February in leap and non-leap years.
+
+---
+
+## Input format
+
+`termsheets.csv` — columns addressed **by name**, so order does not matter;
+unknown columns are ignored.
+
+| Column | Required | Notes |
+|---|---|---|
+| `id` | yes | unique instrument identifier |
+| `issue_date`, `maturity_date` | yes | ISO-8601 `YYYY-MM-DD` |
+| `coupon_rate` | yes | **decimal fraction**: 8% is `0.08`, not `8` |
+| `frequency` | yes | `ZERO`, `ANNUAL`, `SEMI_ANNUAL`, `QUARTERLY`, `MONTHLY` |
+| `day_count` | yes | see conventions above |
+| `face_value` | yes | redemption amount |
+| `first_coupon_date` | no | front stub |
+| `penultimate_coupon_date` | no | back stub |
+| `business_day_convention` | no | default `NONE` |
+| `end_of_month` | no | default `false` |
+
+`marketdata.csv` — `bond_id`, `quote_type` (`YIELD` or `CLEAN_PRICE`),
+`quote_value`. Yields are decimal fractions; clean prices are per 100 of face.
+
+Percent-versus-decimal is the most common ingestion error in rates systems, so
+the loader insists rather than guesses.
+
+## Output
+
+- `out/valuations.json` — full valuations including cash-flow schedules
+- `out/report.html` — self-contained report with price/yield and demand curves,
+  inline SVG, no JavaScript, no CDN
+
+---
+
+## Benchmarks
+
+```sh
+make bench          # JMH, separate module
+```
+
+JMH rather than a timing loop: it forks a fresh JVM per benchmark, runs warmup
+iterations so measurements reflect C2-compiled code, and uses `Blackhole` so
+the optimiser cannot delete unread work. The CLI also prints an indicative
+throughput figure, labelled as such; the numbers quoted in `SUBMISSION.md` come
+from JMH.
