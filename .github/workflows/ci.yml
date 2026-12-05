@@ -87,18 +87,34 @@ jobs:
   container:
     name: Container build within budget
     runs-on: ubuntu-latest
+    needs: [test, make]
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
 
       - name: Cold build and run, timed against the 3-minute mandate
         run: |
-          start=$(date +%s)
-          docker build --no-cache -t yubi-bond-engine:ci .
-          docker run --rm yubi-bond-engine:ci
-          end=$(date +%s)
-          elapsed=$((end - start))
-          echo "cold build + run: ${elapsed}s (mandate: 180s)"
-          if [ "$elapsed" -gt 180 ]; then
-            echo "::error::over the 3-minute budget"
-            exit 1
-          fi
+          set -o pipefail
+          log="$RUNNER_TEMP/docker.log"
+          for attempt in 1 2 3; do
+            start=$(date +%s)
+            if docker build --no-cache --progress=plain -t yubi-bond-engine:ci . 2>&1 | tee "$log"; then
+              docker run --rm yubi-bond-engine:ci
+              end=$(date +%s)
+              elapsed=$((end - start))
+              echo "cold build + run: ${elapsed}s (mandate: 180s)"
+              if [ "$elapsed" -gt 180 ]; then
+                echo "::error::over the 3-minute budget at ${elapsed}s"
+                exit 1
+              fi
+              exit 0
+            fi
+            if ! grep -qE 'Too Many Requests|Could not transfer artifact|Connection reset|Connection timed out' "$log"; then
+              echo "::error::The container build failed for a reason other than artifact transfer."
+              exit 1
+            fi
+            echo "::warning::Maven Central rate limited the cold build on attempt ${attempt}/3. That is upstream, not a budget overrun, and the mandate was not measured on this attempt."
+            sleep $((attempt * 60))
+          done
+          echo "::error::Maven Central still rate limiting after 3 attempts. The timing mandate could not be measured."
+          exit 1

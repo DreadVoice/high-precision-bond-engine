@@ -115,7 +115,7 @@ the challenge's mandated schema.
 termsheets.csv ──────┐
 coupon-schedule.csv ─┤
 amortization.csv ────┼──> loaders ──> TermSheet (validated record)
-marketdata.csv ──────┘                           │
+marketdata.csv ──────┘                            │
                                                   v
                                         ScheduleGenerator
                                    (backward from maturity, stubs, EOM)
@@ -439,11 +439,101 @@ section rather than rendering an empty one.
   flow carrying the coupon rate and outstanding notional that produced it, plus
   a `demand` array when `--elasticity` is supplied and a `curve` array when
   `--curve` is
-- `out/report.html`: self-contained report with price/yield and demand curves,
-  inline SVG, no JavaScript, no CDN. Charts are capped at six per section to
-  keep the file small, and the cap is stated in the report whenever it
-  truncates, so a seven-row table above six charts cannot be mistaken for a
-  defect. Tables and JSON are never truncated.
+- `out/report.html`: self-contained interactive report. No CDN, no server, no
+  build step. Every valuation is inlined as JSON in a script element, which is
+  what lets the file be opened from disk: `fetch` is blocked on `file://`, so a
+  report that loaded its data over HTTP would be the one thing here that could
+  not simply be double-clicked. Click any row for that instrument'''s
+  conventions, full-precision metrics, a price/yield curve and its cash flow
+  schedule; sort by any column, filter by identifier, and deep-link to one
+  instrument with `report.html#BOND-ID`.
+
+  The script layer is progressive enhancement. Java writes the complete table
+  and the static charts unconditionally, so with scripting disabled the file is
+  exactly the report it was before any of this existed. What the browser is
+  permitted to compute is narrow by design: the price/yield power sum, and
+  formatting. Every discount exponent it uses was computed by this engine and
+  emitted per cash flow, so no day count, roll or stub convention is ever
+  reimplemented in JavaScript. `PayloadSufficiencyTest` runs that same sum over
+  the emitted text and asserts it reproduces the engine'''s own price to 1e-8,
+  which is what makes three lines of browser arithmetic reviewable rather than
+  merely small. Bit-identity is deliberately not claimed there: the payload is
+  decimal text at ten places, and 1e-8 is the strongest true statement.
+
+  Inlined cash flows are capped at a 4 MB budget. On the seven-instrument
+  sample nothing is capped and the file is about 59 KB; on the 1248-instrument
+  stress portfolio 869 instruments carry flows and the report is 4.9 MB against
+  36 MB of `valuations.json`. An instrument past the budget keeps its table row
+  and its metrics, and says so in place of its chart. Tables and JSON are never
+  truncated.
+
+- `--static-report` writes `report.html` with no script element at all. It is
+  not a cut-down mode: the interactive report is progressive enhancement over
+  exactly that document, so every table, every number and every chart is still
+  there. What goes is row selection, sorting, filtering and the cash-flow
+  drilldown. On the sample portfolio the static file is 32 KB against 56 KB.
+  Offering the switch is cheaper than asking anyone to take the
+  progressive-enhancement claim on trust, and `valuations.json` is
+  byte-identical either way.
+
+---
+
+## Reviewing with your own data
+
+The visualisation has no separate input. It renders whatever the engine was
+given, so pointing it at your own instruments is the ordinary run:
+
+```sh
+java -jar target/bond-engine-1.0.0.jar \
+  --termsheets /path/to/your-termsheets.csv \
+  --marketdata /path/to/your-quotes.csv \
+  --valuation-date 2026-06-15 \
+  --out out
+```
+
+Then open `out/report.html` in any browser. There is no server to start, no
+port to pick and no network access at any point: the file carries its own
+data, so `file://` is enough and the report works on a disconnected machine.
+
+Two CSVs are the minimum. `termsheets.csv` and `marketdata.csv` are documented
+in full under **Input format** above, and
+[`tests/resources/sample/`](tests/resources/sample/) holds a working example of
+every file to copy and edit. The quote file needs one row per instrument, and
+the run fails rather than guessing if an instrument has no quote.
+
+Each optional file adds its own section to both the JSON and the report:
+
+| Add this | And the report gains |
+|---|---|
+| `--coupon-schedule <csv>` | step-up coupons honoured in every cash flow and chart |
+| `--amortization <csv>` | principal tranches, visible as a falling outstanding notional and a WAL below time to maturity |
+| `--elasticity <csv>` | the placement demand table and revenue curves |
+| `--curve <csv>` | curve-discounted prices, the basis and the spread to the curve, shown per instrument in the detail panel |
+
+A larger book changes nothing about how it is used.
+[`tests/resources/stress/`](tests/resources/stress/) is a 1248-instrument
+portfolio that exercises the same path:
+
+```sh
+java -jar target/bond-engine-1.0.0.jar \
+  --termsheets tests/resources/stress/termsheets.csv \
+  --marketdata tests/resources/stress/marketdata.csv \
+  --coupon-schedule tests/resources/stress/coupon-schedule.csv \
+  --amortization tests/resources/stress/amortization.csv \
+  --valuation-date 2026-06-15 \
+  --out out/stress
+```
+
+Three things worth doing once the report is open. Click any row and read the
+conventions line under the heading, which is the quickest check that the
+engine parsed your term sheet the way you meant it. Sort by DV01 or by spread
+to find the instrument you actually care about. And compare the detail panel's
+ten-decimal figures against `valuations.json` for the same instrument, since
+they must agree exactly: the report never reformats a price, it displays the
+one the engine computed.
+
+If anything in the browser looks wrong, `valuations.json` is the authority and
+`--static-report` removes the browser from the question entirely.
 
 ---
 

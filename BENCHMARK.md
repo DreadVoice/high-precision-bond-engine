@@ -392,6 +392,30 @@ This is the kind of defect the comfortable generator could not have produced.
 It needed a long tenor and a monthly frequency and a price quote and a Newton
 step that failed, all at once.
 
+## Report payload size
+
+The interactive report inlines every valuation, so its size is a measured
+quantity rather than an assumption. Cash flows dominate: in `valuations.json`
+they are 252 bytes per flow, and 70% of the sample file. The report emits them
+as `[date, amount, periods]` triples instead, at about 50 bytes.
+
+| Portfolio | valuations.json | report.html | Instruments with flows |
+|---|---|---|---|
+| 7 instruments, 56 flows | 20,052 B | 55,767 B | 7 of 7 |
+| 7 instruments, `--static-report` | 20,052 B | 32,079 B | n/a |
+| 1248 instruments, 138,984 flows | 36.2 MB | 4.9 MB | 869 of 1248 |
+
+Inlined flows are capped at a 4 MB budget, which binds at 869 instruments. An
+instrument past it keeps its row and its metrics and says so in place of its
+chart. The point of the number is the comparison with what it replaced: the
+old static report capped charts at six per section, so the cap moved from 6 to
+869 while the file got smaller than the JSON it describes.
+
+The 23 KB difference between the interactive and static sample reports is the
+whole web layer: about 8 KB of inlined data and 15 KB of unminified script.
+The script is deliberately not minified, because a reviewer being able to read
+it is the entire argument for letting a browser compute anything at all.
+
 ## Parallelism across instruments
 
 Opt-in with `--parallel`, off by default. The measurement that matters is not
@@ -695,7 +719,7 @@ JDK. With a Temurin 21 and Maven 3.9.16 installed under `$HOME/.local` in WSL
 | Entry point | Environment | Result |
 |---|---|---|
 | `make run` | WSL2, GNU Make 4.4.1 | prices 7 instruments, golden hash |
-| `make test` | WSL2 | 242 tests pass |
+| `make test` | WSL2 | 250 tests pass |
 | `make clean`, and 10 targets under `make -n` | WSL2 | all parse and run |
 | `./run.sh` | WSL2 | golden hash |
 | `.\run.ps1` | Windows host | prices 7 instruments |

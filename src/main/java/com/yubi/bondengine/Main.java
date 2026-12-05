@@ -131,7 +131,8 @@ public final class Main {
         Path jsonPath = outDir.resolve("valuations.json");
         Path htmlPath = outDir.resolve("report.html");
         JsonResultWriter.write(jsonPath, results, demand, curve);
-        HtmlReportWriter.write(htmlPath, valuationDate, priced, results, demand, curve);
+        HtmlReportWriter.write(htmlPath, valuationDate, priced, results, demand, curve,
+                !opts.containsKey("static-report"));
 
         System.out.printf(Locale.ROOT, "%nwrote %s%nwrote %s%n", jsonPath, htmlPath);
         return EXIT_OK;
@@ -372,7 +373,7 @@ public final class Main {
                 throw new IllegalArgumentException("unexpected argument '" + a + "'; options start with --");
             }
             String key = a.substring(2);
-            if (key.equals("help") || key.equals("parallel")) {
+            if (key.equals("help") || key.equals("parallel") || key.equals("static-report")) {
                 opts.put(key, "true");
                 continue;
             }
@@ -412,7 +413,8 @@ public final class Main {
                   java -jar bond-engine.jar --termsheets <csv> --marketdata <csv> \\
                                             --valuation-date <YYYY-MM-DD> [--out <dir>] \\
                                             [--coupon-schedule <csv>] [--amortization <csv>] \\
-                                            [--elasticity <csv>] [--curve <csv>] [--parallel]
+                                            [--elasticity <csv>] [--curve <csv>] [--parallel] \\
+                                            [--static-report]
 
                 Options:
                   --termsheets      <path>  CSV of instrument term sheets (required)
@@ -431,11 +433,19 @@ public final class Main {
                                             result lands in its own slot. Reductions within a
                                             single bond stay serial, since float addition is not
                                             associative. Verify with the golden hash.
+                  --static-report           Write report.html with no script element at all.
+                                            The interactive report is progressive enhancement
+                                            over this exact document, so nothing in the tables
+                                            or the charts is lost; what goes is row selection,
+                                            sorting, filtering and the cash-flow drilldown.
                   --help                    Print this message
 
                 Outputs:
                   <out>/valuations.json     Full valuations, cash-flow schedules and demand analysis
-                  <out>/report.html         Self-contained report with price/yield charts
+                  <out>/report.html         Self-contained interactive report. Click a row for
+                                            that instrument's conventions, full-precision
+                                            metrics, price/yield curve and cash-flow schedule.
+                                            Opens from disk; no server and no network.
 
                 Notes:
                   Sections appear in valuations.json only when their input was supplied, so a

@@ -1,5 +1,6 @@
 package com.yubi.bondengine.io;
 
+import com.yubi.bondengine.domain.CashFlow;
 import com.yubi.bondengine.domain.CurveValuation;
 import com.yubi.bondengine.domain.PricingResult;
 import com.yubi.bondengine.domain.TermSheet;
@@ -9,21 +10,61 @@ import com.yubi.bondengine.elasticity.ElasticityCalculator;
 import com.yubi.bondengine.pricing.BondPricer;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Renders a self-contained HTML valuation report with inline SVG charts.
  *
- * <p>No JavaScript, no CDN, no templating engine, no server. The report is a
- * single file that opens from disk, which keeps the user-interface
- * requirement answered without adding a deployment surface the challenge
- * never asked for.
+ * <p>No CDN, no templating engine, no server, no build step for the web
+ * layer. The report is a single file that opens from disk, which keeps the
+ * user-interface requirement answered without adding a deployment surface the
+ * challenge never asked for.
+ *
+ * <p>The file carries its own data. Every valuation is inlined as JSON in a
+ * script element, which is what a fetch would otherwise have to retrieve and
+ * is the reason no server is needed: fetch is blocked on file:// URLs, so a
+ * report that loaded its data over HTTP would be the only thing in this
+ * project that could not simply be opened. The inlined document is a superset
+ * of valuations.json, carrying the conventions per instrument that
+ * valuations.json does not, and valuations.json itself is left untouched so
+ * that the golden hash keeps covering exactly what it covered before.
+ *
+ * <p>Conventions are taken from the term sheet at the same position as the
+ * result, not from a lookup by identifier, and the identifier map is only the
+ * fallback for a caller that did not supply them in step. Keying on the
+ * identifier is the obvious way to write this and it is wrong: two
+ * instruments differing only in stub convention share an identifier, the map
+ * keeps whichever was loaded last, and both rows in the report then claim the
+ * same convention while the engine has correctly priced them differently. A
+ * mislabelled convention in a pricing report is worse than a missing one.
+ *
+ * <p>--static-report omits both script elements entirely. The result is not
+ * a degraded report, it is the same document a reviewer would get with
+ * scripting disabled, which is the whole report as it stood before any of
+ * this existed. Offering it is cheaper than asking anyone to trust that the
+ * progressive-enhancement claim holds.
+ *
+ * <p>The script layer is progressive enhancement, not a rendering engine.
+ * Java writes the complete table and the static charts unconditionally, so
+ * with scripting disabled the file is the report it was before this existed.
+ * The script replaces the static chart block with an interactive one on boot.
+ *
+ * <p>What the script is permitted to compute is deliberately narrow: the
+ * price/yield power sum, and formatting. Every discount exponent it uses was
+ * computed by this engine and emitted per cash flow, so the day counts, the
+ * rolls, the end-of-month rule and the stub handling are never reimplemented
+ * in the browser. PayloadSufficiencyTest runs that same sum over the emitted
+ * text and asserts it reproduces the engine's own price, which is what makes
+ * three lines of JavaScript reviewable rather than merely small.
  *
  * <p>The price/yield chart is the useful one: it shows the downward slope
  * and the convexity of the curve, so the two headline invariants are visible
@@ -43,6 +84,7 @@ import java.util.Locale;
 public final class HtmlReportWriter {
 
     private static final int MAX_CHARTED_BONDS = 6;
+    static final int MAX_FLOW_PAYLOAD_BYTES = 4 * 1024 * 1024;
     private static final int CURVE_POINTS = 61;
     private static final double YIELD_WINDOW = 0.03;
 
@@ -69,7 +111,13 @@ public final class HtmlReportWriter {
     public static void write(Path path, LocalDate valuationDate, List<TermSheet> sheets,
                              List<PricingResult> results, List<DemandAnalysis> demand,
                              List<CurveValuation> curve) {
-        String html = render(valuationDate, sheets, results, demand, curve);
+        write(path, valuationDate, sheets, results, demand, curve, true);
+    }
+
+    public static void write(Path path, LocalDate valuationDate, List<TermSheet> sheets,
+                             List<PricingResult> results, List<DemandAnalysis> demand,
+                             List<CurveValuation> curve, boolean interactive) {
+        String html = render(valuationDate, sheets, results, demand, curve, interactive);
         try {
             Path parent = path.getParent();
             if (parent != null) {
@@ -92,11 +140,19 @@ public final class HtmlReportWriter {
 
     static String render(LocalDate valuationDate, List<TermSheet> sheets, List<PricingResult> results,
                          List<DemandAnalysis> demand, List<CurveValuation> curve) {
+        return render(valuationDate, sheets, results, demand, curve, true);
+    }
+
+    static String render(LocalDate valuationDate, List<TermSheet> sheets, List<PricingResult> results,
+                         List<DemandAnalysis> demand, List<CurveValuation> curve, boolean interactive) {
         StringBuilder body = new StringBuilder(8192);
 
-        body.append("<table><thead><tr>")
-                .append("<th>Instrument</th><th>Clean</th><th>Accrued</th><th>Dirty</th>")
-                .append("<th>YTM</th><th>Mac. Dur.</th><th>Mod. Dur.</th><th>DV01</th><th>Convexity</th><th>WAL (yr)</th>")
+        body.append("<div class=\"tw\" id=\"portfolio-wrap\"><table id=\"portfolio\"><thead><tr>")
+                .append("<th data-k=\"s\">Instrument</th><th data-k=\"n\">Clean</th>")
+                .append("<th data-k=\"n\">Accrued</th><th data-k=\"n\">Dirty</th>")
+                .append("<th data-k=\"n\">YTM</th><th data-k=\"n\">Mac. Dur.</th>")
+                .append("<th data-k=\"n\">Mod. Dur.</th><th data-k=\"n\">DV01</th>")
+                .append("<th data-k=\"n\">Convexity</th><th data-k=\"n\">WAL (yr)</th>")
                 .append("</tr></thead><tbody>");
         for (PricingResult r : results) {
             body.append("<tr>")
@@ -112,11 +168,12 @@ public final class HtmlReportWriter {
                     .append(cell(r.weightedAverageLife(), 4))
                     .append("</tr>");
         }
-        body.append("</tbody></table>");
+        body.append("</tbody></table></div>");
         body.append("<p class=\"note\">Prices are per 100 of face value. YTM is shown in percent; "
                 + "DV01 is the price change per basis point, per 100 of face.</p>");
 
         int charted = Math.min(MAX_CHARTED_BONDS, results.size());
+        body.append("<div id=\"static-charts\">");
         body.append(chartCapNote(charted, results.size(), "price/yield chart"));
         for (int i = 0; i < charted; i++) {
             PricingResult r = results.get(i);
@@ -129,6 +186,7 @@ public final class HtmlReportWriter {
             }
             body.append(priceYieldChart(ts, valuationDate, r));
         }
+        body.append("</div>");
 
         if (!curve.isEmpty()) {
             body.append(curveSection(curve));
@@ -148,11 +206,13 @@ public final class HtmlReportWriter {
                   :root {
                     --bg: #fbfbfa; --surface: #ffffff; --text: #1a1a18; --muted: #6b6b66;
                     --border: #e4e4e0; --accent: #2b5ea8; --accent-soft: #d6e2f4; --grid: #ededea;
+                    --pos: #a32d2d; --neg: #185fa5; --hover: #f4f4f1;
                   }
                   :root:not([data-theme="light"]) {
                     @media (prefers-color-scheme: dark) {
                       --bg: #16161a; --surface: #1e1e23; --text: #ececf0; --muted: #9a9aa4;
                       --border: #2e2e36; --accent: #7aa7e8; --accent-soft: #2a3b55; --grid: #292932;
+                      --pos: #f09595; --neg: #85b7eb; --hover: #24242b;
                     }
                   }
                   * { box-sizing: border-box; }
@@ -160,17 +220,21 @@ public final class HtmlReportWriter {
                     margin: 0; padding: 32px 16px 64px; background: var(--bg); color: var(--text);
                     font: 15px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
                   }
-                  main { max-width: 760px; margin: 0 auto; }
+                  main { max-width: 1100px; margin: 0 auto; }
+                  h1, h2, h3, .sub, .note, figcaption, .conv { max-width: 760px; }
                   h1 { font-size: 22px; letter-spacing: -0.01em; margin: 0 0 4px; }
                   h2 { font-size: 15px; font-weight: 600; margin: 32px 0 8px; }
                   .sub { color: var(--muted); font-size: 13px; margin: 0 0 28px; }
+                  .tw { overflow-x: auto; background: var(--surface); border: 1px solid var(--border);
+                        border-radius: 8px; }
                   table { width: 100%%; border-collapse: collapse; font-variant-numeric: tabular-nums;
-                          font-size: 13px; background: var(--surface);
-                          border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
-                  th, td { padding: 7px 9px; text-align: right; border-bottom: 1px solid var(--border); }
-                  th { background: var(--accent-soft); font-weight: 600; font-size: 12px;
-                       text-align: right; white-space: nowrap; }
+                          font-size: 13px; background: var(--surface); }
+                  th, td { padding: 6px 9px; text-align: right; border-bottom: 1px solid var(--border); }
+                  th { background: var(--accent-soft); font-weight: 600; font-size: 11px;
+                       text-align: right; white-space: nowrap; position: sticky; top: 0; z-index: 1; }
+                  td.pos { color: var(--pos); } td.neg { color: var(--neg); }
                   th:first-child, td.id { text-align: left; }
+                  td.id { white-space: nowrap; }
                   tbody tr:last-child td { border-bottom: none; }
                   .note { color: var(--muted); font-size: 12px; margin: 10px 0 0; }
                   figure { margin: 14px 0 0; padding: 12px; background: var(--surface);
@@ -183,7 +247,48 @@ public final class HtmlReportWriter {
                            stroke-linejoin: round; stroke-linecap: round; }
                   .tick { fill: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
                   .marker { fill: var(--accent); }
+                  body.js th[data-k] { cursor: pointer; user-select: none; }
+                  body.js th[data-k]:hover { color: var(--accent); }
+                  body.js th[aria-sort] { color: var(--accent); }
+                  body.js #portfolio tbody tr { cursor: pointer; }
+                  body.js #portfolio tbody tr:hover { background: var(--hover); }
+                  body.js #portfolio tbody tr.sel { background: var(--accent-soft); }
+                  #portfolio tbody tr:focus-visible { outline: 2px solid var(--accent);
+                        outline-offset: -2px; }
+                  body.js .tw.tall { max-height: 70vh; overflow: auto; }
+                  .detail h4 { font-size: 13px; font-weight: 600; margin: 16px 0 6px; }
+                  .sched { max-height: 320px; overflow: auto; margin-top: 8px; }
+                  .sched th.left, .sched td.id { text-align: left; }
+                  .bar { display: flex; gap: 10px; align-items: center; margin: 0 0 10px;
+                         flex-wrap: wrap; }
+                  .bar input { height: 30px; width: 260px; padding: 0 9px; font: inherit;
+                         font-size: 13px; color: var(--text); background: var(--surface);
+                         border: 1px solid var(--border); border-radius: 6px; }
+                  .bar input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+                  .bar .hint { color: var(--muted); font-size: 12px; }
+                  .detail { margin: 18px 0 0; padding: 14px 16px; background: var(--surface);
+                         border: 1px solid var(--border); border-radius: 8px; }
+                  .detail h3 { font-size: 15px; font-weight: 600; margin: 0 0 2px; }
+                  .conv { color: var(--muted); font-size: 12px; margin: 0 0 12px; }
+                  .metrics { display: grid; gap: 8px; margin: 0 0 14px;
+                         grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); }
+                  .metric { background: var(--bg); border-radius: 6px; padding: 7px 9px; }
+                  .metric span { display: block; color: var(--muted); font-size: 11px; }
+                  .metric b { font-weight: 500; font-size: 14px;
+                         font-variant-numeric: tabular-nums; }
+                  .metric b.pos { color: var(--pos); } .metric b.neg { color: var(--neg); }
+                  .detail figure { margin: 0; }
                   @media (max-width: 640px) { body { padding: 20px 16px 48px; } }
+                  @media print {
+                    body { padding: 0; background: #fff; color: #000; }
+                    body.js .bar, body.js #static-charts { display: none; }
+                    main { max-width: none; }
+                    th { background: #eee; color: #000; }
+                    .tw, .detail, figure { border-color: #999; }
+                    .metric { background: #f4f4f4; }
+                    .tw.tall { max-height: none; overflow: visible; }
+                    .sched { max-height: none; overflow: visible; }
+                  }
                 </style>
                 </head>
                 <body>
@@ -192,9 +297,11 @@ public final class HtmlReportWriter {
                 <p class="sub">Valuation date %s &middot; %d instrument(s) &middot; deterministic run</p>
                 %s
                 </main>
+                %s
                 </body>
                 </html>
-                """.formatted(valuationDate, results.size(), body);
+                """.formatted(valuationDate, results.size(), body,
+                interactive ? scripts(valuationDate, sheets, results, demand, curve) : "");
     }
 
     private static String priceYieldChart(TermSheet ts, LocalDate valuationDate, PricingResult r) {
@@ -275,7 +382,7 @@ public final class HtmlReportWriter {
     private static String demandSection(List<DemandAnalysis> demand) {
         StringBuilder out = new StringBuilder(2048);
         out.append("<h2>Placement demand</h2>");
-        out.append("<table><thead><tr>")
+        out.append("<div class=\"tw\"><table><thead><tr>")
                 .append("<th>Instrument</th><th>Model</th><th>Offer</th><th>Elasticity</th>")
                 .append("<th>Baseline volume</th><th>Revenue at offer</th><th>Revenue-max price</th>")
                 .append("</tr></thead><tbody>");
@@ -293,7 +400,7 @@ public final class HtmlReportWriter {
                     .append("</td>")
                     .append("</tr>");
         }
-        out.append("</tbody></table>");
+        out.append("</tbody></table></div>");
         out.append("<p class=\"note\">Elasticity is recomputed from the calibrated curve, not echoed "
                 + "from the input. Under constant elasticity revenue is monotone in price, so no "
                 + "revenue-maximising price exists and none is reported.</p>");
@@ -314,9 +421,11 @@ public final class HtmlReportWriter {
                 .append(esc(first.currency())).append(" curve as of ").append(first.curveAsOf())
                 .append(", set against the single-yield price implied by each quote. A positive ")
                 .append("spread means the instrument is quoted cheap to the curve.</p>");
-        out.append("<table><thead><tr>")
-                .append("<th>Instrument</th><th>Curve clean</th><th>Quoted clean</th><th>Basis</th>")
-                .append("<th>Curve YTM</th><th>Quoted YTM</th><th>Spread (bp)</th>")
+        out.append("<div class=\"tw\"><table><thead><tr>")
+                .append("<th data-k=\"s\">Instrument</th><th data-k=\"n\">Curve clean</th>")
+                .append("<th data-k=\"n\">Quoted clean</th><th data-k=\"n\">Basis</th>")
+                .append("<th data-k=\"n\">Curve YTM</th><th data-k=\"n\">Quoted YTM</th>")
+                .append("<th data-k=\"n\">Spread (bp)</th>")
                 .append("</tr></thead><tbody>");
         for (CurveValuation c : curve) {
             out.append("<tr>")
@@ -326,10 +435,10 @@ public final class HtmlReportWriter {
                     .append(cell(c.basisPer100(), 6))
                     .append(cell(c.curveImpliedYield() * 100.0, 4))
                     .append(cell(c.quotedYield() * 100.0, 4))
-                    .append(cell(c.spreadBasisPoints(), 2))
+                    .append(signedCell(c.spreadBasisPoints(), 2))
                     .append("</tr>");
         }
-        out.append("</tbody></table>");
+        out.append("</tbody></table></div>");
         return out.toString();
     }
 
@@ -403,6 +512,202 @@ public final class HtmlReportWriter {
                 caption);
     }
 
+    private static String scripts(LocalDate valuationDate, List<TermSheet> sheets,
+                                  List<PricingResult> results, List<DemandAnalysis> demand,
+                                  List<CurveValuation> curve) {
+        return "<script type=\"application/json\" id=\"report-data\">"
+                + payload(valuationDate, sheets, results, demand, curve)
+                + "</script>\n<script>" + script() + "</script>";
+    }
+
+    private static String payload(LocalDate valuationDate, List<TermSheet> sheets,
+                                  List<PricingResult> results, List<DemandAnalysis> demand,
+                                  List<CurveValuation> curve) {
+        Map<String, TermSheet> byId = new HashMap<>();
+        for (TermSheet ts : sheets) {
+            byId.put(ts.id(), ts);
+        }
+        boolean aligned = sheets.size() == results.size();
+        for (int i = 0; aligned && i < sheets.size(); i++) {
+            aligned = sheets.get(i).id().equals(results.get(i).bondId());
+        }
+
+        StringBuilder sb = new StringBuilder(4096 + 64 * results.size());
+        sb.append("{\"valuationDate\":\"").append(valuationDate).append('"');
+        sb.append(",\"flowBudgetBytes\":").append(MAX_FLOW_PAYLOAD_BYTES);
+        sb.append(",\"instruments\":[");
+
+        int flowBytes = 0;
+        int withFlows = 0;
+        for (int i = 0; i < results.size(); i++) {
+            PricingResult r = results.get(i);
+            TermSheet ts = aligned ? sheets.get(i) : byId.get(r.bondId());
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append('{');
+            jstr(sb, "id", r.bondId());
+            if (ts != null) {
+                jstr(sb, "frequency", ts.frequency().name());
+                jint(sb, "periodsPerYear", discountingPeriodsPerYear(ts));
+                jstr(sb, "dayCount", ts.dayCount().code());
+                jstr(sb, "stub", ts.stubDiscounting().name());
+                jstr(sb, "businessDayConvention", ts.businessDayConvention().name());
+                jbool(sb, "endOfMonth", ts.endOfMonth());
+                jstr(sb, "issueDate", ts.issueDate().toString());
+                jstr(sb, "maturityDate", ts.maturityDate().toString());
+                jnum(sb, "faceValue", ts.faceValue());
+            }
+            jnum(sb, "cleanPrice", r.cleanPrice());
+            jnum(sb, "accruedInterest", r.accruedInterest());
+            jnum(sb, "dirtyPrice", r.dirtyPrice());
+            jnum(sb, "yieldToMaturity", r.yieldToMaturity());
+            jnum(sb, "macaulayDuration", r.macaulayDuration());
+            jnum(sb, "modifiedDuration", r.modifiedDuration());
+            jnum(sb, "dv01", r.dv01());
+            jnum(sb, "convexity", r.convexity());
+            jnum(sb, "weightedAverageLife", r.weightedAverageLife());
+            if (!r.cashFlows().isEmpty()) {
+                jnum(sb, "couponRate", r.cashFlows().get(0).couponRate());
+            }
+
+            String flows = flowArray(r);
+            if (flowBytes + flows.length() <= MAX_FLOW_PAYLOAD_BYTES) {
+                sb.append("\"flows\":").append(flows);
+                flowBytes += flows.length();
+                withFlows++;
+            } else {
+                sb.append("\"flows\":null");
+            }
+            sb.append('}');
+        }
+        sb.append("],\"instrumentsWithFlows\":").append(withFlows);
+
+        if (!curve.isEmpty()) {
+            sb.append(",\"curve\":[");
+            for (int i = 0; i < curve.size(); i++) {
+                CurveValuation c = curve.get(i);
+                if (i > 0) {
+                    sb.append(',');
+                }
+                sb.append('{');
+                jstr(sb, "bondId", c.bondId());
+                jstr(sb, "currency", c.currency());
+                jstr(sb, "curveAsOf", c.curveAsOf().toString());
+                jnum(sb, "curveCleanPrice", c.curveCleanPrice());
+                jnum(sb, "curveDirtyPrice", c.curveDirtyPrice());
+                jnum(sb, "curveImpliedYield", c.curveImpliedYield());
+                jnum(sb, "quotedCleanPrice", c.quotedCleanPrice());
+                jnum(sb, "basisPer100", c.basisPer100());
+                sb.append("\"spreadBasisPoints\":").append(num10(c.spreadBasisPoints()));
+                sb.append('}');
+            }
+            sb.append(']');
+        }
+
+        if (!demand.isEmpty()) {
+            sb.append(",\"demand\":[");
+            for (int i = 0; i < demand.size(); i++) {
+                DemandAnalysis d = demand.get(i);
+                if (i > 0) {
+                    sb.append(',');
+                }
+                sb.append('{');
+                jstr(sb, "bondId", d.bondId());
+                jstr(sb, "model", d.model().name());
+                jnum(sb, "offerPrice", d.offerPrice());
+                jnum(sb, "elasticity", d.elasticity());
+                jnum(sb, "baselineVolume", d.baselineVolume());
+                jnum(sb, "revenueAtOffer", d.revenueAtOffer());
+                jbool(sb, "elastic", d.elastic());
+                jstr(sb, "revenueDirection", d.revenueDirection());
+                sb.append("\"revenueMaximisingPrice\":")
+                        .append(d.interiorRevenueOptimum() ? num10(d.revenueMaximisingPrice()) : "null");
+                sb.append('}');
+            }
+            sb.append(']');
+        }
+
+        return sb.append('}').toString();
+    }
+
+    private static String flowArray(PricingResult r) {
+        List<CashFlow> flows = r.cashFlows();
+        StringBuilder sb = new StringBuilder(flows.size() * 52 + 2);
+        sb.append('[');
+        for (int k = 0; k < flows.size(); k++) {
+            CashFlow cf = flows.get(k);
+            if (k > 0) {
+                sb.append(',');
+            }
+            sb.append("[\"").append(cf.paymentDate()).append("\",")
+                    .append(num10(cf.totalAmount())).append(',')
+                    .append(num10(cf.periodsFromSettle())).append(']');
+        }
+        return sb.append(']').toString();
+    }
+
+    static int discountingPeriodsPerYear(TermSheet ts) {
+        return ts.frequency().isZeroCoupon() ? 1 : ts.frequency().periodsPerYear();
+    }
+
+    private static String script() {
+        try (InputStream in = HtmlReportWriter.class.getResourceAsStream("/report.js")) {
+            if (in == null) {
+                throw new IllegalStateException("report.js is not on the classpath");
+            }
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new UncheckedIOException("cannot read report.js", e);
+        }
+    }
+
+    private static void jstr(StringBuilder sb, String name, String value) {
+        sb.append('"').append(name).append("\":\"").append(jesc(value)).append("\",");
+    }
+
+    private static void jnum(StringBuilder sb, String name, double value) {
+        sb.append('"').append(name).append("\":").append(num10(value)).append(',');
+    }
+
+    private static void jint(StringBuilder sb, String name, int value) {
+        sb.append('"').append(name).append("\":").append(value).append(',');
+    }
+
+    private static void jbool(StringBuilder sb, String name, boolean value) {
+        sb.append('"').append(name).append("\":").append(value).append(',');
+    }
+
+    private static String num10(double v) {
+        if (!Double.isFinite(v)) {
+            throw new IllegalArgumentException("refusing to emit non-finite value: " + v);
+        }
+        return String.format(Locale.ROOT, "%.10f", v);
+    }
+
+    private static String jesc(String s) {
+        StringBuilder sb = new StringBuilder(s.length() + 8);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"' -> sb.append("\\\"");
+                case '\\' -> sb.append("\\\\");
+                case '<' -> sb.append("\\u003c");
+                case '\n' -> sb.append("\\n");
+                case '\r' -> sb.append("\\r");
+                case '\t' -> sb.append("\\t");
+                default -> {
+                    if (c < 0x20) {
+                        sb.append(String.format(Locale.ROOT, "\\u%04x", (int) c));
+                    } else {
+                        sb.append(c);
+                    }
+                }
+            }
+        }
+        return sb.toString();
+    }
+
     private static double sx(double v, double lo, double hi) {
         return PLOT_X + (v - lo) / (hi - lo) * PLOT_W;
     }
@@ -413,6 +718,12 @@ public final class HtmlReportWriter {
 
     private static String cell(double v, int dp) {
         return "<td>" + num(v, dp) + "</td>";
+    }
+
+    private static String signedCell(double v, int dp) {
+        String cls = v > 0.0 ? " class=\"pos\"" : v < 0.0 ? " class=\"neg\"" : "";
+        String sign = v > 0.0 ? "+" : v < 0.0 ? "\u2212" : "";
+        return "<td" + cls + ">" + sign + num(Math.abs(v), dp) + "</td>";
     }
 
     private static String num(double v, int dp) {
