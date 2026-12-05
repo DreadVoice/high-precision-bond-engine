@@ -16,7 +16,7 @@ On 1bn at 8% a mis-counted day is ~219,000; "approximately right" is a defect.
 ## 2. Solution Approach with use case
 
 1. Supply `termsheets.csv`, `marketdata.csv` and an explicit valuation date.
-2. Run `make run`, or `docker run`.
+2. Run `./run.sh`, or `run.ps1` on Windows. Container route in `README.md`.
 3. Read `valuations.json`, or open `report.html`: prices, accrued, YTM,
    sensitivities, schedules.
 4. Optional: `--elasticity` for revenue analysis, `--curve` for

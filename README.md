@@ -33,6 +33,15 @@ make run            # GNU Make
 make docker-run     # hermetic container build and run
 ```
 
+Without GNU Make, which Windows does not ship, the container route is two
+commands. `docker run` on its own will not do: it needs the image, and the
+image has to be built first.
+
+```sh
+docker build -t yubi-bond-engine:1.0.0 .
+docker run --rm yubi-bond-engine:1.0.0
+```
+
 Measured end to end against the 3-minute mandate: **6.6 to 8.0s** from
 `mvn clean` with a populated Maven cache, **46 to 69s** with an empty one, which
 is what a fresh clone pays, and **77 to 121s** for a cold container build plus
