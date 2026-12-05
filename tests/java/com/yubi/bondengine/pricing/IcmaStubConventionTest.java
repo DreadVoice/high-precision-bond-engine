@@ -66,6 +66,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * conventions whose regular periods are not one over the frequency. Each was
  * found by varying a dimension the published vectors hold fixed.
  *
+ * <p>Two further vectors cover a first_coupon_date that is not on the chain
+ * the backward roll produces. That inserts a second odd period, and because
+ * only the period at index zero used to be eligible to be a stub, the second
+ * one paid a full coupon over as little as ten days. The companion vector
+ * pins the opposite error: a clamped first_coupon_date that is on the chain
+ * must stay regular, which fails if the issue date is compared against one
+ * step back from first_coupon_date rather than against the regular boundary.
+ * Both are asserted under several day counts, because the conventions whose
+ * regular periods really are one over the frequency hide the difference
+ * completely.
+ *
  * <p>One published number is deliberately not asserted. The BOE's clean
  * price of 100.146 is not reproducible to its printed precision from its own
  * published yield of 3.383%: pure Rule 251 gives 100.1571, a residual of
@@ -91,6 +102,56 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * accrued interest of 0.715 per 100.
  */
 class IcmaStubConventionTest {
+
+    @Test
+    @DisplayName("a first_coupon_date off the backward chain leaves two odd periods, not one")
+    void aFirstCouponDateOffTheChainMakesTheSecondPeriodOddToo() {
+        TermSheet offChain = new TermSheet("OFFCHAIN", LocalDate.of(2026, 9, 15),
+                LocalDate.of(2031, 6, 15), 0.04, Frequency.SEMI_ANNUAL,
+                DayCount.of("ACT/365F"), 100.0, LocalDate.of(2027, 3, 15), null,
+                BusinessDayConvention.NONE, false);
+
+        List<CashFlow> flows = CashFlowBuilder.build(offChain, LocalDate.of(2026, 9, 15)).flows();
+
+        assertEquals(2.0, flows.get(0).couponAmount(), 1e-12,
+                "15 September 2026 is exactly one rolled period before the stated first coupon, "
+                        + "so that period is regular even though it is not on the chain");
+        assertEquals(1.0, flows.get(0).periodsFromSettle(), 1e-12);
+        assertEquals(0.04 * 92.0 / 365.0 * 100.0, flows.get(1).couponAmount(), 1e-10,
+                "15 March to 15 June 2027 is 92 days, not half a year. The backward roll from "
+                        + "maturity reaches 15 December and 15 June, so a stated first coupon of "
+                        + "15 March inserts a second odd period. Only index zero used to be "
+                        + "eligible to be a stub, so this one paid a full semi-annual coupon");
+        assertTrue(flows.get(1).periodsFromSettle() < 2.0,
+                "a period shorter than one notional period must advance the discount exponent by "
+                        + "less than one, not by a whole period");
+        assertEquals(19.008219178082, flows.stream().mapToDouble(CashFlow::couponAmount).sum(),
+                1e-9, "ACT/365F over the instrument's actual life, not a period more");
+    }
+
+    @ParameterizedTest(name = "par stays exact under {0} when a clamped first_coupon_date is on the chain")
+    @CsvSource({"ACT/ACT", "ACT/365F", "ACT/360", "30/360", "30E/360"})
+    @DisplayName("a clamped first_coupon_date on the chain does not make a stub")
+    void aClampedFirstCouponDateOnTheChainIsStillRegular(String dayCount) {
+        TermSheet clamped = new TermSheet("CLAMP", LocalDate.of(2021, 8, 31),
+                LocalDate.of(2031, 8, 31), 0.05, Frequency.SEMI_ANNUAL,
+                DayCount.of(dayCount), 100.0, LocalDate.of(2022, 2, 28), null,
+                BusinessDayConvention.NONE, false);
+
+        PricingResult priced = BondPricer.priceFromYield(clamped, LocalDate.of(2021, 8, 31), 0.05);
+        List<CashFlow> flows = CashFlowBuilder.build(clamped, LocalDate.of(2021, 8, 31)).flows();
+
+        assertEquals(100.0, priced.cleanPrice(), 1e-10,
+                dayCount + ": 28 February 2022 is the date the roll from 31 August 2031 produces, "
+                        + "and 31 August 2021 is the chain date before it, so the first period is "
+                        + "regular and par must stay exact. Comparing the issue date against one "
+                        + "step back from first_coupon_date instead of against the regular "
+                        + "boundary reaches 28 August, because month-end clamping does not "
+                        + "compose, and marked a regular period as a stub");
+        assertEquals(2.5, flows.get(0).couponAmount(), 1e-12, dayCount + ": a regular coupon");
+        assertEquals(1.0, flows.get(0).periodsFromSettle(), 1e-12,
+                dayCount + ": exponents must stay integers on a regular schedule");
+    }
 
     private static final double PUBLISHED_COUPON_TOLERANCE = 1e-6;
 

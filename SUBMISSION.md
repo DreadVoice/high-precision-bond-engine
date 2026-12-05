@@ -66,7 +66,7 @@ any source reads the clock.
 
 1248 generated out-of-sample instruments cover day-of-month 29-31, February
 29, every convention, stubs, step-ups and amortization; they found a Brent
-bracket overflowing on 50-year monthly bonds. **276 tests passing.**
+bracket overflowing on 50-year monthly bonds. **283 tests passing.**
 
 ## 6. Empirical Benchmarks & Performance Metrics
 
@@ -101,7 +101,8 @@ asserted to 1e-7.
 **Case 2.** A gap neither implementation had: Treasury's auction math
 (31 CFR 356 App. B) discounts the fractional first period with *simple* interest
 where the textbook form compounds it. Identical on a coupon date, so par hides
-it; 0.0086 per 100 on a 30-year. Now pinned to ten published prices.
+it; 0.0077 per 100 at 5% yield, 0.019 at 8%, yield-driven not term-driven.
+Now pinned to ten published prices.
 
 **Case 3.** Reviewers sourcing real Indian, US and EU instruments found
 ACT/ACT ISMA measuring a stub against its own bounds, so odd periods paid a

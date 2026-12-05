@@ -44,7 +44,7 @@ and method are in `BENCHMARK.md`.
 The full test suite is a separate command, deliberately:
 
 ```sh
-./test.sh           # or: make test   (276 tests)
+./test.sh           # or: make test   (283 tests)
 ```
 
 Part of that suite runs over a generated out-of-sample portfolio of 1248
@@ -320,11 +320,18 @@ engine; it is a limitation of one column with a documented way round it.
 `stub_discounting` selects how the fractional first period is discounted.
 `COMPOUNDED` is the textbook form, `(1 + y/m)^-w`, and is what most markets
 quote. `SIMPLE` is the US Treasury auction convention of 31 CFR Part 356
-Appendix B, which gives the stub simple interest, `1 / (1 + w·y/m)`, and
-compounds only whole periods. The two agree exactly on a coupon date and
-differ by a few tenths of a basis point of price in between, which is why
-a par-value check cannot distinguish them. `AppendixBTest` pins the `SIMPLE`
-path against ten prices Treasury itself published at auction.
+Appendix B, which gives simple interest to the fractional part of the first
+period, `1 / (1 + f·y/m)`, and compounds every whole period, including whole
+periods inside a long odd one. The two agree exactly on a coupon date, which
+is why a par-value check cannot distinguish them.
+
+How far apart they get is set by the yield, not by the term. At a 5% yield
+they differ by 0.0077 per 100, and a five-year and a thirty-year bond differ
+by that same amount to six decimals; at 8% it is 0.019 per 100, or about 1.9
+basis points of price. An earlier revision of this file called it a few tenths
+of a basis point, which is true only near a 2% yield, and attributed the size
+to maturity, which the measurement does not support. `AppendixBTest` pins the
+`SIMPLE` path against ten prices Treasury itself published at auction.
 
 `marketdata.csv`, with `bond_id`, `quote_type` (`YIELD` or `CLEAN_PRICE`),
 `quote_value`. Yields are decimal fractions; clean prices are per 100 of face.

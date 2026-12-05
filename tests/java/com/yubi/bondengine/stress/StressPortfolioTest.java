@@ -231,10 +231,20 @@ class StressPortfolioTest {
             LocalDate previousDate = SETTLEMENT;
             double principal = 0.0;
             for (CashFlow cf : flows) {
-                assertTrue(cf.periodsFromSettle() > 0.0,
-                        ts.id() + ": a flow at or before settlement should not be in the schedule");
-                assertTrue(cf.periodsFromSettle() > previousPeriods,
-                        ts.id() + ": flow periods must strictly increase");
+                assertTrue(cf.periodsFromSettle() >= 0.0,
+                        ts.id() + ": a discount exponent may be zero on a period that accrues "
+                                + "nothing, but it may never be negative");
+                if (cf.periodsFromSettle() == previousPeriods) {
+                    assertEquals(0.0, cf.couponAmount(),
+                            ts.id() + ": two flows share a discount exponent, so the period "
+                                    + "between them measured zero under its own convention. That "
+                                    + "is legal for the 30/360 family, but it must then pay no "
+                                    + "interest; a repeated exponent on a paying period would be "
+                                    + "a schedule error");
+                } else {
+                    assertTrue(cf.periodsFromSettle() > previousPeriods,
+                            ts.id() + ": flow periods must never decrease");
+                }
                 assertTrue(cf.paymentDate().isAfter(previousDate)
                                 || cf.paymentDate().equals(previousDate),
                         ts.id() + ": payment dates must not go backwards");

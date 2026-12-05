@@ -324,10 +324,26 @@ differences, as the compounded ones already were, because `(1+i)^w / (1 + i*w)`
 is yield-dependent and therefore changes duration and convexity, not just price.
 The two conventions are asserted to agree to zero error on a coupon date.
 
-One consequence worth recording: `(1+i)^w <= 1 + i*w` for `w` in `(0,1)`, so
-Appendix B discounts the stub slightly harder and prices mid-period *below* the
-textbook form. The intuition that simple interest discounts less is wrong, and
-the test asserts the direction rather than only the magnitude.
+One consequence worth recording: `(1+i)^f <= 1 + i*f` for `f` in `(0,1)`, so
+Appendix B discounts the odd period slightly harder and prices mid-period
+*below* the textbook form. The intuition that simple interest discounts less is
+wrong, and the test asserts the direction rather than only the magnitude.
+
+`f` is the fractional part of the first flow's exponent, not the exponent
+itself. The distinction only shows up on a first period longer than one
+period, where the adjustment has to compound the whole periods and give simple
+interest to the remainder; passing the whole exponent applied simple interest
+across more than a year, made the adjustment exceed one and reversed the
+direction above, pricing simple interest 0.27 per 100 *above* compounded. None
+of the ten published auction vectors could see it, because Appendix B is
+written for a settlement inside the coupon period and every one of them has a
+first period shorter than one.
+
+The size of the divergence is governed by the yield, not the maturity. At a 5%
+yield a five-year and a thirty-year semi-annual bond both diverge by 0.007705
+per 100, agreeing to six decimals; at 8% both diverge by about 1.95 basis
+points of price. Absolute gaps therefore look smaller on long bonds only
+because their prices are lower.
 
 The vectorised batch path carries the convention too. It had to: `BatchPricerTest`
 asserts the fast path and the per-bond reference agree to 1e-12, and that
@@ -762,7 +778,7 @@ JDK. With a Temurin 21 and Maven 3.9.16 installed under `$HOME/.local` in WSL
 | Entry point | Environment | Result |
 |---|---|---|
 | `make run` | WSL2, GNU Make 4.4.1 | prices 7 instruments, golden hash |
-| `make test` | WSL2 | 276 tests pass |
+| `make test` | WSL2 | 283 tests pass |
 | `make clean`, and 10 targets under `make -n` | WSL2 | all parse and run |
 | `./run.sh` | WSL2 | golden hash |
 | `.\run.ps1` | Windows host | prices 7 instruments |

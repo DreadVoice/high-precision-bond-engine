@@ -133,6 +133,7 @@ public final class Discounting {
     }
 
     static double stubFactor(double yield, int periodsPerYear, double w) {
+        w -= Math.floor(w);
         double i = yield / periodsPerYear;
         double growth = 1.0 + i;
         double simple = 1.0 + i * w;
@@ -143,6 +144,7 @@ public final class Discounting {
     }
 
     static double stubFactorDerivative(double yield, int periodsPerYear, double w) {
+        w -= Math.floor(w);
         double i = yield / periodsPerYear;
         double growth = 1.0 + i;
         double simple = 1.0 + i * w;
@@ -154,6 +156,7 @@ public final class Discounting {
     }
 
     static double stubFactorSecondDerivative(double yield, int periodsPerYear, double w) {
+        w -= Math.floor(w);
         double i = yield / periodsPerYear;
         double growth = 1.0 + i;
         double simple = 1.0 + i * w;

@@ -1,8 +1,10 @@
 package com.yubi.bondengine.pricing;
 
+import com.yubi.bondengine.conventions.BusinessDayConvention;
 import com.yubi.bondengine.conventions.DayCount;
 import com.yubi.bondengine.conventions.Frequency;
 import com.yubi.bondengine.conventions.StubDiscounting;
+import com.yubi.bondengine.domain.CashFlow;
 import com.yubi.bondengine.domain.PricingResult;
 import com.yubi.bondengine.domain.TermSheet;
 import org.junit.jupiter.api.DisplayName;
@@ -11,6 +13,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.time.LocalDate;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -33,6 +36,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * published yield is the strongest form of test available here, because
  * neither number came from this repository.
  *
+ * <p>Appendix B is written for a settlement inside the coupon period, so
+ * every published vector here has a fractional first period shorter than one
+ * period. A long odd period puts the first flow more than one period away,
+ * and the adjustment then has to compound the whole periods and give simple
+ * interest to the remainder only. Passing the whole exponent to the
+ * adjustment applied simple interest across more than a year, which made the
+ * correction larger than one and priced simple interest above compounded,
+ * the opposite of the direction this convention is documented to take. The
+ * ten published prices could not see it, because none of them has a first
+ * period longer than one period.
+ *
  * <p>Everything else in this file exists because a second convention is a
  * second chance to be subtly wrong: the analytic first and second
  * derivatives of the simple-interest price function are cross-validated
@@ -42,6 +56,44 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * rather than assumed to carry over.
  */
 class AppendixBTest {
+
+    @Test
+    @DisplayName("a first period longer than one period compounds the whole ones and simple-discounts the rest")
+    void anExponentAboveOneCompoundsWholePeriodsAndDiscountsOnlyTheFraction() {
+        TermSheet textbook = new TermSheet("LONGSTUB", LocalDate.of(2026, 3, 15),
+                LocalDate.of(2031, 6, 15), 0.05, Frequency.SEMI_ANNUAL,
+                DayCount.of("ACT/ACT"), 100.0, LocalDate.of(2027, 6, 15), null,
+                BusinessDayConvention.NONE, false);
+        TermSheet longStub = textbook.withStubDiscounting(StubDiscounting.SIMPLE);
+        LocalDate settlement = LocalDate.of(2026, 7, 1);
+
+        List<CashFlow> flows = CashFlowBuilder.build(longStub, settlement).flows();
+        double i = 0.06 / 2.0;
+        double expected = 0.0;
+        for (CashFlow cf : flows) {
+            double n = cf.periodsFromSettle();
+            double whole = Math.floor(n);
+            expected += cf.totalAmount() / (Math.pow(1.0 + i, whole) * (1.0 + i * (n - whole)));
+        }
+
+        double simple = BondPricer.priceFromYield(longStub, settlement, 0.06).dirtyPrice();
+        double compounded = BondPricer.priceFromYield(textbook, settlement, 0.06).dirtyPrice();
+
+        assertTrue(flows.get(0).periodsFromSettle() > 1.0,
+                "the fixture has to put the first flow more than one period away, which is the "
+                        + "case this test exists for");
+        assertEquals(expected, simple, 1e-9,
+                "Appendix B compounds whole periods and gives simple interest to the remaining "
+                        + "fraction only. Feeding the whole exponent to (1+i)^w / (1 + i*w) "
+                        + "applies simple interest across more than a year, which inflates the "
+                        + "adjustment instead of discounting it");
+        assertTrue(simple < compounded,
+                "(1+i)^f <= 1 + i*f for f in (0,1), so Appendix B must discount the odd period "
+                        + "harder than the textbook form however long the first period is. The "
+                        + "unreduced exponent reversed that for w above 1, pricing simple "
+                        + "interest above compounded by 0.27 per 100 and contradicting the "
+                        + "direction this file and the benchmark both document");
+    }
 
     private static final double PUBLISHED_PRICE_TOLERANCE = 1e-5;
 
