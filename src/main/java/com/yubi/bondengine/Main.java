@@ -27,6 +27,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.IntStream;
 
 /**
@@ -126,7 +127,9 @@ public final class Main {
             printCurveTable(curve);
         }
         verifyInvariants(priced, results, valuationDate);
-        reportThroughput(priced, valuationDate, results, parallel);
+        if (opts.containsKey("benchmark")) {
+            reportThroughput(priced, valuationDate, results, parallel);
+        }
 
         Path jsonPath = outDir.resolve("valuations.json");
         Path htmlPath = outDir.resolve("report.html");
@@ -365,6 +368,13 @@ public final class Main {
                 valuations / (elapsed / 1e9), serialElapsed / (double) elapsed, batch.size());
     }
 
+    private static final Set<String> FLAGS =
+            Set.of("help", "parallel", "static-report", "benchmark");
+
+    private static final Set<String> VALUED_OPTIONS =
+            Set.of("termsheets", "marketdata", "valuation-date", "out", "coupon-schedule",
+                    "amortization", "elasticity", "curve");
+
     private static Map<String, String> parseArgs(String[] args) {
         Map<String, String> opts = new LinkedHashMap<>();
         for (int i = 0; i < args.length; i++) {
@@ -373,7 +383,12 @@ public final class Main {
                 throw new IllegalArgumentException("unexpected argument '" + a + "'; options start with --");
             }
             String key = a.substring(2);
-            if (key.equals("help") || key.equals("parallel") || key.equals("static-report")) {
+            if (!FLAGS.contains(key) && !VALUED_OPTIONS.contains(key)) {
+                throw new IllegalArgumentException("unknown option --" + key + "; run with --help"
+                        + " for the supported options. A silently ignored option would produce a"
+                        + " complete and plausible report with a whole section missing.");
+            }
+            if (FLAGS.contains(key)) {
                 opts.put(key, "true");
                 continue;
             }
@@ -414,7 +429,7 @@ public final class Main {
                                             --valuation-date <YYYY-MM-DD> [--out <dir>] \\
                                             [--coupon-schedule <csv>] [--amortization <csv>] \\
                                             [--elasticity <csv>] [--curve <csv>] [--parallel] \\
-                                            [--static-report]
+                                            [--static-report] [--benchmark]
 
                 Options:
                   --termsheets      <path>  CSV of instrument term sheets (required)
@@ -433,6 +448,10 @@ public final class Main {
                                             result lands in its own slot. Reductions within a
                                             single bond stay serial, since float addition is not
                                             associative. Verify with the golden hash.
+                  --benchmark               Measure and print repricing throughput. Off by
+                                            default: it reprices the whole book 120,000 times,
+                                            which dominates the runtime of an ordinary valuation
+                                            and says nothing about this run's output.
                   --static-report           Write report.html with no script element at all.
                                             The interactive report is progressive enhancement
                                             over this exact document, so nothing in the tables

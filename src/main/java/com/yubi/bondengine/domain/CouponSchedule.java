@@ -28,12 +28,22 @@ public sealed interface CouponSchedule {
 
     void validateSpan(String id, LocalDate issueDate, LocalDate maturityDate);
 
+    double MAX_DECIMAL_RATE = 1.0;
+
     static CouponSchedule fixed(double rate) {
         return new Fixed(rate);
     }
 
     static CouponSchedule stepUp(List<Step> steps) {
         return new StepUp(steps);
+    }
+
+    static void requireDecimalRate(double rate) {
+        if (rate > MAX_DECIMAL_RATE) {
+            throw new IllegalArgumentException(
+                    "coupon rate " + rate + " exceeds " + MAX_DECIMAL_RATE
+                            + "; rates are decimal fractions, so 8 percent is 0.08 and not 8");
+        }
     }
 
     record Step(LocalDate startDate, LocalDate endDate, double rate) {
@@ -47,6 +57,7 @@ public sealed interface CouponSchedule {
             if (!Double.isFinite(rate) || rate < 0.0) {
                 throw new IllegalArgumentException("coupon step rate must be finite and >= 0, got " + rate);
             }
+            requireDecimalRate(rate);
         }
     }
 
@@ -58,6 +69,7 @@ public sealed interface CouponSchedule {
             if (rate < 0.0) {
                 throw new IllegalArgumentException("coupon rate must be >= 0, got " + rate);
             }
+            requireDecimalRate(rate);
         }
 
         @Override

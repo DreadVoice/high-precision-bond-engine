@@ -313,7 +313,7 @@ dirty_AppB = dirty_compounded * (1 + y/f)^w / (1 + (y/f) * w)
 So the simple convention reuses the discounting path that the 59-Treasury
 cross-check already validated, and the compounded path is byte-for-byte the code
 that shipped. `out/valuations.json` still hashes to
-`17048af8850c920d681069a2da9b49ea520211859bc31c22ec781aec2ab2badb`.
+`a69a7268a8c55f5f1782bd2982bf40809c342a8f8ab63a0e59e2d05dcdc3b73c`.
 
 `AppendixBTest` is 55 assertions over that factor. The ten published prices above
 are pinned as test vectors and reproduce to better than 1e-5. Three of them are
@@ -392,6 +392,35 @@ This is the kind of defect the comfortable generator could not have produced.
 It needed a long tenor and a monthly frequency and a price quote and a Newton
 step that failed, all at once.
 
+## Cost of the in-process throughput report
+
+The CLI can measure its own repricing throughput, and until this revision it
+did so unconditionally. The loop is 20,000 warmup plus 100,000 measured
+repricings of the entire book, unscaled to portfolio size, so its cost grows
+with the book while telling the operator nothing about the run in front of
+them. Measured on the host in the table above, best of two runs:
+
+| Portfolio | Without `--benchmark` | With `--benchmark` |
+|---|---|---|
+| 7 instruments, 56 flows | 0.27 s | 0.30 s |
+| 1248 instruments, 139,342 flows | 1.16 s | 93.3 s |
+
+On the stress portfolio 92.1 of those 93.3 seconds are the benchmark and the
+actual valuation is milliseconds, so the repository's own showcase command was
+80 times slower than the work it was showing. An independent reviewer on a
+different machine measured 2m47s for the same command, so the absolute figure
+is machine-dependent and the shape is not.
+
+It is now opt-in, which has a second consequence worth stating: the
+container's cold-build-and-run measurement against the 3-minute mandate no
+longer carries a self-benchmark inside it, because the Dockerfile's `CMD` does
+not pass the flag.
+
+The throughput figures elsewhere in this document come from JMH, not from this
+flag. JMH forks a fresh JVM, controls warmup and consumes results through a
+`Blackhole`; an in-process loop sharing a JVM with the CLI does none of that,
+which is why the two disagree and why only one of them is quoted.
+
 ## Report payload size
 
 The interactive report inlines every valuation, so its size is a measured
@@ -403,7 +432,7 @@ as `[date, amount, periods]` triples instead, at about 50 bytes.
 |---|---|---|---|
 | 7 instruments, 56 flows | 20,052 B | 55,767 B | 7 of 7 |
 | 7 instruments, `--static-report` | 20,052 B | 32,079 B | n/a |
-| 1248 instruments, 138,984 flows | 36.2 MB | 4.9 MB | 869 of 1248 |
+| 1248 instruments, 139,342 flows | 36.2 MB | 5.1 MB | 869 of 1248 |
 
 Inlined flows are capped at a 4 MB budget, which binds at 869 instruments. An
 instrument past it keeps its row and its metrics and says so in place of its
@@ -423,7 +452,7 @@ the speedup, it is that there is no cost to pay for it: the SHA-256 of
 `out/valuations.json` is
 
 ```
-17048af8850c920d681069a2da9b49ea520211859bc31c22ec781aec2ab2badb
+a69a7268a8c55f5f1782bd2982bf40809c342a8f8ab63a0e59e2d05dcdc3b73c
 ```
 
 with and without the flag, on the same sample portfolio. Instruments are
@@ -439,7 +468,14 @@ times:
 | Portfolio | Serial | Parallel | Speedup |
 |---|---|---|---|
 | 7 instruments, 55 flows | 1,649,123 val/s | 865,312 val/s | **0.05x** |
-| 1248 instruments, 138,984 flows | 711,644 val/s | 5,536,821 val/s | **7.78x** |
+| 1248 instruments, 139,342 flows | 711,644 val/s | 5,536,821 val/s | **7.78x** |
+
+The flow count in that row is the portfolio's current one. The two throughput
+figures were measured before the month-end roll correction, which moved the
+count by 358 flows, or 0.26%, by restoring a coupon date to 322 instruments
+whose roll day had been degrading. The ratio is unaffected at the quoted
+precision and the absolute figures were not re-measured, which is stated
+rather than quietly carried forward.
 
 The small portfolio is twenty times slower parallel. That is not a defect to
 be tuned away: a fork-join barrier per repricing costs more than pricing seven
@@ -698,12 +734,12 @@ consistent one. Three independent environments were run against the same inputs:
 
 | Environment | OS | JDK | `valuations.json` sha256 |
 |---|---|---|---|
-| Host | Windows 11 | 26 (build 26+35-2893) | `17048af8...2ab2badb` |
-| Container | Linux (Temurin base) | 21.0.13.1+2 | `17048af8...2ab2badb` |
-| WSL2, native | Ubuntu 26.04 | 21.0.13.1+2 | `17048af8...2ab2badb` |
+| Host | Windows 11 | 26 (build 26+35-2893) | `a69a7268...dcdc3b73c` |
+| Container | Linux (Temurin base) | 21.0.13.1+2 | `a69a7268...dcdc3b73c` |
+| WSL2, native | Ubuntu 26.04 | 21.0.13.1+2 | `a69a7268...dcdc3b73c` |
 
 All three produce
-`17048af8850c920d681069a2da9b49ea520211859bc31c22ec781aec2ab2badb`, the golden
+`a69a7268a8c55f5f1782bd2982bf40809c342a8f8ab63a0e59e2d05dcdc3b73c`, the golden
 hash: byte-identical output across two operating systems and two JDK major
 versions. That is the claim the single-machine golden test cannot make on its
 own, and it is what the single-threaded float reductions and the explicit
@@ -719,7 +755,7 @@ JDK. With a Temurin 21 and Maven 3.9.16 installed under `$HOME/.local` in WSL
 | Entry point | Environment | Result |
 |---|---|---|
 | `make run` | WSL2, GNU Make 4.4.1 | prices 7 instruments, golden hash |
-| `make test` | WSL2 | 250 tests pass |
+| `make test` | WSL2 | 267 tests pass |
 | `make clean`, and 10 targets under `make -n` | WSL2 | all parse and run |
 | `./run.sh` | WSL2 | golden hash |
 | `.\run.ps1` | Windows host | prices 7 instruments |
@@ -746,7 +782,7 @@ the tag kept alongside for readability:
 
 Verified by a cold `--no-cache` build against the pinned Dockerfile: the runtime
 reports Temurin 21.0.13.1+2 and `valuations.json` still hashes to
-`17048af8850c920d681069a2da9b49ea520211859bc31c22ec781aec2ab2badb`, the golden
+`a69a7268a8c55f5f1782bd2982bf40809c342a8f8ab63a0e59e2d05dcdc3b73c`, the golden
 hash. That build took 121s, again the first of a series and again consistent with
 the network-bound picture above rather than with anything the pinning changed.
 

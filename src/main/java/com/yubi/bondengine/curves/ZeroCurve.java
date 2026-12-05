@@ -7,10 +7,20 @@ import java.util.Arrays;
  *
  * <p>Interpolating the log of the discount factor linearly, rather than
  * interpolating the zero rates themselves, is a deliberate choice: it keeps
- * implied forward rates piecewise constant and, crucially, keeps discount
- * factors monotonically decreasing. Linear interpolation on rates can
- * produce negative forwards between pillars, which is an arbitrage the
- * engine should never be able to express.
+ * implied forward rates piecewise constant and preserves whatever monotonicity
+ * the pillars already have. Linear interpolation on rates can produce negative
+ * forwards between pillars, which is an arbitrage the engine should never be
+ * able to express.
+ *
+ * <p>Preserving monotonicity is not the same as guaranteeing it, and this
+ * class does not guarantee it. Pillars that fall in rate far enough produce
+ * discount factors above 1 that increase with tenor, and the constructor
+ * accepts them: it validates lengths, finiteness, positive tenors and
+ * strictly increasing tenors, and nothing about the factors. A curve of
+ * 5 percent at one year and minus 5 percent at ten is such a curve. Negative
+ * long rates are in scope for this engine, so the honest statement is that
+ * monotonicity is asserted for the curves under test rather than enforced for
+ * every curve expressible.
  *
  * <p>Outside the pillar range the curve extrapolates flat in rate, which is
  * the conservative choice: it never invents curvature it was not given.

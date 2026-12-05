@@ -22,6 +22,10 @@ public sealed interface DayCount {
 
     String code();
 
+    default boolean isPeriodRelative() {
+        return false;
+    }
+
     default double yearFraction(LocalDate start, LocalDate end) {
         return yearFraction(start, end, AccrualContext.none(start, end));
     }
@@ -111,5 +115,6 @@ public sealed interface DayCount {
             return actualDays(start, end) / (periodDays * (double) ctx.couponsPerYear());
         }
         @Override public String code() { return "ACT/ACT"; }
+        @Override public boolean isPeriodRelative() { return true; }
     }
 }

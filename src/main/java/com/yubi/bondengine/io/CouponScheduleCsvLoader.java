@@ -39,7 +39,7 @@ public final class CouponScheduleCsvLoader {
                 grouped.computeIfAbsent(bondId, key -> new ArrayList<>()).add(new CouponSchedule.Step(
                         row.date("start_date"), row.date("end_date"), row.number("rate")));
             } catch (IllegalArgumentException e) {
-                throw new IllegalArgumentException(row.location() + ": " + e.getMessage(), e);
+                throw new IllegalArgumentException(row.located(e.getMessage()), e);
             }
         }
 

@@ -39,7 +39,7 @@ public final class AmortizationCsvLoader {
                 grouped.computeIfAbsent(bondId, key -> new ArrayList<>()).add(
                         new AmortizationSchedule.Tranche(row.date("date"), row.number("principal_fraction")));
             } catch (IllegalArgumentException e) {
-                throw new IllegalArgumentException(row.location() + ": " + e.getMessage(), e);
+                throw new IllegalArgumentException(row.located(e.getMessage()), e);
             }
         }
 

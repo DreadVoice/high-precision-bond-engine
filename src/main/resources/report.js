@@ -159,6 +159,12 @@
 
   function scheduleTable(ins) {
     var growth = 1 + ins.yieldToMaturity / ins.periodsPerYear;
+    var adjust = 1;
+    if (ins.stub === "SIMPLE" && ins.flows.length) {
+      var rate = ins.yieldToMaturity / ins.periodsPerYear;
+      var first = ins.flows[0][2];
+      adjust = Math.pow(1 + rate, first) / (1 + rate * first);
+    }
     var box = document.createElement("div");
     box.className = "tw sched";
 
@@ -176,16 +182,32 @@
     }
 
     var body = tbl.createTBody();
+    var total = 0;
     for (var k = 0; k < ins.flows.length; k++) {
       var flow = ins.flows[k];
-      var discount = Math.pow(growth, -flow[2]);
+      var discount = Math.pow(growth, -flow[2]) * adjust;
+      var present = flow[1] * discount;
+      total += present;
       var row = body.insertRow();
       cell(row, flow[0], "id");
       cell(row, fixed(flow[1], 10));
       cell(row, fixed(flow[2], 10));
       cell(row, fixed(discount, 12));
-      cell(row, fixed(flow[1] * discount, 10));
+      cell(row, fixed(present, 10));
     }
+
+    var foot = tbl.createTFoot().insertRow();
+    cell(foot, "Sum", "id");
+    cell(foot, "");
+    cell(foot, "");
+    cell(foot, "");
+    cell(foot, fixed(total, 6));
+    var check = tbl.createTFoot().insertRow();
+    cell(check, "Dirty price to face", "id");
+    cell(check, "");
+    cell(check, "");
+    cell(check, "");
+    cell(check, fixed(ins.dirtyPrice * ins.faceValue / 100, 6));
 
     box.appendChild(tbl);
     wireSort(tbl);
@@ -223,8 +245,12 @@
     if (ins.dayCount) {
       bits.push(ins.dayCount);
     }
-    if (ins.stub) {
-      bits.push(ins.stub.toLowerCase() + " stub");
+    if (ins.stub && ins.flows && ins.flows.length) {
+      var n1 = ins.flows[0][2];
+      if (Math.abs(n1 - Math.round(n1)) > 1e-9) {
+        bits.push(ins.stub === "SIMPLE"
+          ? "simple first period" : "compounded first period");
+      }
     }
     if (ins.businessDayConvention && ins.businessDayConvention !== "NONE") {
       bits.push(ins.businessDayConvention.toLowerCase().replace(/_/g, " "));
@@ -256,19 +282,19 @@
     metrics.appendChild(metric("Clean", fixed(ins.cleanPrice, 10)));
     metrics.appendChild(metric("Accrued", fixed(ins.accruedInterest, 10)));
     metrics.appendChild(metric("Dirty", fixed(ins.dirtyPrice, 10)));
-    metrics.appendChild(metric("YTM %", fixed(ins.yieldToMaturity * 100, 6)));
-    metrics.appendChild(metric("Mac. dur.", fixed(ins.macaulayDuration, 6)));
-    metrics.appendChild(metric("Mod. dur.", fixed(ins.modifiedDuration, 6)));
-    metrics.appendChild(metric("DV01", fixed(ins.dv01, 8)));
-    metrics.appendChild(metric("Convexity", fixed(ins.convexity, 6)));
-    metrics.appendChild(metric("WAL (yr)", fixed(ins.weightedAverageLife, 6)));
+    metrics.appendChild(metric("YTM", fixed(ins.yieldToMaturity, 10)));
+    metrics.appendChild(metric("Mac. dur.", fixed(ins.macaulayDuration, 10)));
+    metrics.appendChild(metric("Mod. dur.", fixed(ins.modifiedDuration, 10)));
+    metrics.appendChild(metric("DV01", fixed(ins.dv01, 10)));
+    metrics.appendChild(metric("Convexity", fixed(ins.convexity, 10)));
+    metrics.appendChild(metric("WAL (yr)", fixed(ins.weightedAverageLife, 10)));
 
     var cur = curve[ins.id];
     if (cur) {
       metrics.appendChild(metric("Curve clean", fixed(cur.curveCleanPrice, 10)));
       metrics.appendChild(metric("Basis", signed(cur.basisPer100, 10),
         signClass(cur.basisPer100)));
-      metrics.appendChild(metric("Spread bp", signed(cur.spreadBasisPoints, 2),
+      metrics.appendChild(metric("Spread bp", signed(cur.spreadBasisPoints, 10),
         signClass(cur.spreadBasisPoints)));
     }
     panel.appendChild(metrics);
@@ -290,10 +316,15 @@
       schedNote.className = "note";
       schedNote.textContent = "Amounts are in face currency, not per 100. Periods is the "
         + "discount exponent the engine computed, which already carries the day count, the "
-        + "roll and any stub. The present values below sum to the dirty price above."
+        + "roll and any odd period. The two footer rows are the check: the present values sum "
+        + "to the dirty price scaled to this instrument's face value of "
+        + fixed(ins.faceValue, 2) + ". They are shown to six decimals, not ten, because this "
+        + "page re-derives each present value from ten-decimal text rather than from the "
+        + "engine's own doubles, which costs a few parts in 1e8."
         + (ins.stub === "SIMPLE"
-          ? " This instrument discounts its first period simple, so the sum is then scaled "
-            + "by the Appendix B factor." : "");
+          ? " The discount factors shown already carry the Appendix B simple-interest "
+            + "adjustment to the fractional first period, so the column sums with no further "
+            + "scaling." : "");
       panel.appendChild(schedNote);
       panel.appendChild(scheduleTable(ins));
     } else {

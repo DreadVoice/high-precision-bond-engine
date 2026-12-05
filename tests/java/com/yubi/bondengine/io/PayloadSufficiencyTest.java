@@ -51,6 +51,8 @@ class PayloadSufficiencyTest {
 
     private static final LocalDate SETTLEMENT = LocalDate.of(2026, 6, 15);
     private static final double TOLERANCE = 1e-8;
+    private static final int CHART_POINTS = 61;
+    private static final double CHART_YIELD_WINDOW = 0.03;
 
     private record Quoted(TermSheet sheet, double yield) {
     }
@@ -214,6 +216,89 @@ class PayloadSufficiencyTest {
                 "every instrument must still have a row");
         assertTrue(html.contains("<polyline class=\"curve\""),
                 "the server-rendered charts must still be present");
+    }
+
+    private static double scheduleColumnSum(String obj) {
+        int m = (int) num(obj, "periodsPerYear");
+        double y = num(obj, "yieldToMaturity");
+        double[][] cashFlows = flows(obj);
+
+        double growth = 1.0 + y / m;
+        double adjust = 1.0;
+        if ("SIMPLE".equals(str(obj, "stub"))) {
+            double rate = y / m;
+            double first = cashFlows[0][1];
+            adjust = Math.pow(1.0 + rate, first) / (1.0 + rate * first);
+        }
+        double total = 0.0;
+        for (double[] cf : cashFlows) {
+            total += cf[0] * Math.pow(growth, -cf[1]) * adjust;
+        }
+        return total;
+    }
+
+    @Test
+    @DisplayName("the schedule table's own discount column sums to the dirty price it displays")
+    void scheduleColumnSumsToTheDisplayedDirtyPrice() {
+        for (String obj : instrumentObjects(renderedPayload(portfolio()))) {
+            String id = str(obj, "id");
+            double expected = num(obj, "dirtyPrice") * num(obj, "faceValue") / 100.0;
+            assertEquals(expected, scheduleColumnSum(obj), TOLERANCE * num(obj, "faceValue"),
+                    id + ": the present-value column is a second discount computation and must "
+                            + "reconcile to the footer it is checked against");
+        }
+    }
+
+    @Test
+    @DisplayName("every one of the chart's 61 points reprices, not only the quoted yield")
+    void everyChartPointReprices() {
+        for (String obj : instrumentObjects(renderedPayload(portfolio()))) {
+            String id = str(obj, "id");
+            double centre = num(obj, "yieldToMaturity");
+            double lo = Math.max(0.0005, centre - CHART_YIELD_WINDOW);
+            double hi = centre + CHART_YIELD_WINDOW;
+            for (int i = 0; i < CHART_POINTS; i++) {
+                double y = lo + (hi - lo) * i / (CHART_POINTS - 1);
+                double drawn = repriceAtYield(obj, y);
+                double reference = referencePrice(obj, y);
+                assertEquals(reference, drawn, TOLERANCE,
+                        id + ": chart point " + i + " at yield " + y
+                                + " is not the price the engine's own discounting gives");
+            }
+        }
+    }
+
+    private static double referencePrice(String obj, double y) {
+        int m = (int) num(obj, "periodsPerYear");
+        double face = num(obj, "faceValue");
+        double[][] cashFlows = flows(obj);
+        double pv = 0.0;
+        for (int k = cashFlows.length - 1; k >= 0; k--) {
+            pv += cashFlows[k][0] / Math.pow(1.0 + y / m, cashFlows[k][1]);
+        }
+        if ("SIMPLE".equals(str(obj, "stub"))) {
+            double i = y / m;
+            double w = cashFlows[0][1];
+            pv *= Math.pow(1.0 + i, w) / (1.0 + i * w);
+        }
+        return pv * 100.0 / face;
+    }
+
+    private static double repriceAtYield(String obj, double y) {
+        int m = (int) num(obj, "periodsPerYear");
+        double face = num(obj, "faceValue");
+        double[][] cashFlows = flows(obj);
+        double growth = 1.0 + y / m;
+        double pv = 0.0;
+        for (double[] cf : cashFlows) {
+            pv += cf[0] * Math.pow(growth, -cf[1]);
+        }
+        if ("SIMPLE".equals(str(obj, "stub"))) {
+            double i = y / m;
+            double w = cashFlows[0][1];
+            pv *= Math.pow(1.0 + i, w) / (1.0 + i * w);
+        }
+        return pv * 100.0 / face;
     }
 
     private static double repriceAsBrowserWould(String obj) {

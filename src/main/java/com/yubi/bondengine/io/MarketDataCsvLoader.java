@@ -37,7 +37,7 @@ public final class MarketDataCsvLoader {
                         MarketQuote.QuoteType.of(row.string("quote_type")),
                         row.number("quote_value"));
             } catch (IllegalArgumentException e) {
-                throw new IllegalArgumentException(row.location() + ": " + e.getMessage(), e);
+                throw new IllegalArgumentException(row.located(e.getMessage()), e);
             }
             if (out.put(bondId, quote) != null) {
                 throw new IllegalArgumentException(row.location() + ": duplicate quote for '" + bondId + "'");

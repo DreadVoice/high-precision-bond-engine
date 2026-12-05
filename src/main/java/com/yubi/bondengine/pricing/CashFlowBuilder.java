@@ -26,6 +26,12 @@ import java.util.Set;
  * in the eighth decimal place. In period space the exponents are exactly 1,
  * 2, 3 and so on, and par holds to the last bit.
  *
+ * <p>Regular periods advance the exponent by exactly one, as an integer
+ * increment rather than a measured length, so the par invariant stays
+ * bit-exact. A stub advances it by its own measured length in quasi-coupon
+ * periods, which is the only way a 77-day final period sits 0.42 periods
+ * after its predecessor instead of a full one.
+ *
  * <p>The notional outstanding is tracked through the schedule rather than
  * assumed constant, because an amortizing bond pays each coupon on the
  * balance that survived the previous repayment. Getting this wrong overstates
@@ -111,9 +117,12 @@ public final class CashFlowBuilder {
 
         AmortizationSchedule amortization = ts.amortization();
         List<CashFlow> flows = new ArrayList<>(periods.size() - firstFuture);
+        double periodsFromSettle = current.isStub() ? m * (full - elapsed) : 1.0 - w;
         for (int i = firstFuture; i < periods.size(); i++) {
             AccrualPeriod p = periods.get(i);
-            double periodsFromSettle = (1.0 - w) + (i - firstFuture);
+            if (i > firstFuture) {
+                periodsFromSettle += p.isStub() ? m * p.length(dc, m) : 1.0;
+            }
             flows.add(new CashFlow(
                     p.paymentDate(),
                     p.start(),

@@ -16,6 +16,7 @@ run:
 		--marketdata $(SAMPLES)/marketdata.csv \
 		--elasticity $(SAMPLES)/elasticity.csv \
 		--valuation-date $(VAL_DATE) \
+		--benchmark \
 		--out $(OUT)
 
 test:

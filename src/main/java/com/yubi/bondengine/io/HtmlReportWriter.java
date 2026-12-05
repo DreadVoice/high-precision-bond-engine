@@ -259,6 +259,9 @@ public final class HtmlReportWriter {
                   .detail h4 { font-size: 13px; font-weight: 600; margin: 16px 0 6px; }
                   .sched { max-height: 320px; overflow: auto; margin-top: 8px; }
                   .sched th.left, .sched td.id { text-align: left; }
+                  .sched tfoot td { border-top: 1px solid var(--line); font-weight: 600;
+                    background: var(--accent-soft); }
+                  .sched tfoot tr:last-child td { font-weight: 400; color: var(--muted); }
                   .bar { display: flex; gap: 10px; align-items: center; margin: 0 0 10px;
                          flex-wrap: wrap; }
                   .bar input { height: 30px; width: 260px; padding: 0 9px; font: inherit;

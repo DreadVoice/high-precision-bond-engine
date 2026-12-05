@@ -66,7 +66,7 @@ public final class TermSheetCsvLoader {
                                 StubDiscounting.of(row.stringOr("stub_discounting", ""))));
             } catch (IllegalArgumentException e) {
 
-                throw new IllegalArgumentException(row.location() + ": " + e.getMessage(), e);
+                throw new IllegalArgumentException(row.located(e.getMessage()), e);
             }
         }
 

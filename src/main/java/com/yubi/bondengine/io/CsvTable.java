@@ -174,5 +174,11 @@ final class CsvTable {
         String location() {
             return source.getFileName() + ":" + lineNumbers.get(index);
         }
+
+        String located(String message) {
+            String prefix = location();
+            String text = message == null ? "" : message;
+            return text.startsWith(prefix) ? text : prefix + ": " + text;
+        }
     }
 }

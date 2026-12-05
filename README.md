@@ -44,7 +44,7 @@ and method are in `BENCHMARK.md`.
 The full test suite is a separate command, deliberately:
 
 ```sh
-./test.sh           # or: make test   (242 tests)
+./test.sh           # or: make test   (267 tests)
 ```
 
 Part of that suite runs over a generated out-of-sample portfolio of 1248
@@ -158,15 +158,15 @@ producing a quietly wrong report.
 | `dirty == clean + accrued`, to 1e-12 | `PricingResult.assertPriceIdentity`, tested across a full period |
 | Price is **strictly** decreasing in yield, no exceptions | `priceStrictlyDecreasingInYield` (600 points) |
 | `yield(price(y)) == y` to 1e-10 | `roundTripParity` (400 randomised instruments, fixed seed) |
-| Convexity strictly positive; modified < Macaulay duration | `convexityPositive` |
+| Convexity strictly positive, and modified < Macaulay duration **for positive yields** | `convexityPositive` |
 | Analytic duration matches a central finite difference | `RiskMeasuresTest` |
 | DV01 and convexity jointly reproduce an actual 1bp reprice to second order | `dv01AndConvexityReproduceOneBasisPointMove` |
 | Vectorised batch path matches the per-bond reference to 1e-12 | `BatchPricerTest` (250 randomised bonds) |
 | Parallel repricing is **bit-identical** to serial, not merely close | `parallelIsBitIdenticalToSerial` (1248 instruments, raw bit patterns) |
 | Pricing across threads yields the identical result record | `parallelValuationReproducesSerialResults` |
-| A flat curve prices identically to its own implied single yield | `flatCurveCollapsesToASingleYield` |
+| A flat curve and the single yield implied by its own price agree to 1e-9 | `flatCurveCollapsesToASingleYield` |
 | Optional output sections never perturb the default document | `CurveValuationOutputTest.defaultJsonIsUnchanged` |
-| Discount factors strictly decreasing, so forward rates stay positive | `ZeroCurveTest`, `CurveCsvLoaderTest` |
+| Discount factors strictly decreasing on every curve tested, so forward rates stay positive | `ZeroCurveTest`, `CurveCsvLoaderTest` |
 | Par generalises to amortizing debt: paying the discount rate on the outstanding balance prices to exactly 100 | `StepUpAmortizingTest.parHoldsForAmortizingBond` |
 | A single-step fixed schedule reproduces the scalar-rate path **bit for bit** | `fixedScheduleReproducesScalarPath` |
 | Principal cash flows sum to face value exactly, and only on tranche dates | `principalRepaymentsSumToFace` |
@@ -224,10 +224,41 @@ once at the presentation boundary. Tolerances are declared (1e-10 on round-trip
 parity, 1e-12 on the price identity) and asserted rather than hoped for, and
 the determinism claim is enforced by a golden SHA-256 over the whole output.
 
-**Stubs are flagged structurally, not inferred.** Odd periods pay a prorated
-coupon. Detecting them by comparing period lengths is unreliable under
-conventions whose regular periods are not exactly `1/frequency` long, so
-`ScheduleGenerator` marks them explicitly.
+**Stubs are flagged structurally, and measured against a quasi-coupon
+period.** Odd periods pay a prorated coupon. Detecting them by comparing
+period lengths is unreliable under conventions whose regular periods are not
+exactly `1/frequency` long, so `ScheduleGenerator` marks them explicitly.
+
+Flagging them is only half of it. ICMA Rule 251 measures a period-relative
+day count against the **notional period the frequency would have produced**,
+not against the odd period itself, and a long odd period is decomposed across
+several such periods. Measuring a stub against its own bounds makes ACT/ACT
+ISMA return identically `1/frequency`, so the stub pays a **full regular
+coupon**: on the 77-day final period of the sample's `STUB-BACK-2032` that was
+41.25 per 1000 where Rule 251 gives 17.26, an error of 139%. `AccrualPeriod`
+therefore carries the notional bounds alongside the accrual window, and
+`CashFlowBuilder` advances the discount exponent by a stub's measured length
+in notional periods rather than by a whole one. Regular periods still advance
+by an integer, so the par invariant stays bit-exact.
+
+**The invariant suite could not have caught that, and the reason generalises.**
+Every invariant in the table above is a self-consistency property: par at
+coupon equals yield, `dirty == clean + accrued`, monotonicity, round-trip
+parity, batch equals reference, parallel equals serial, the golden hash. All of
+them hold perfectly while a stub coupon is wrong, because a wrong coupon is
+still consistently discounted. The 1248-instrument stress portfolio exercised
+the path without asserting the amount, so more coverage of the same kind added
+nothing. And the external corpus was US Treasuries, which are semi-annual and
+never exercise a notional period at all, which is exactly why agreement to
+5e-9 across 59 instruments did not generalise to this convention.
+
+The remedy is not more invariants. It is a small number of **externally
+anchored fixtures, chosen to fall outside the conventions already covered**.
+`IcmaStubConventionTest` pins the stub coupon Spain's Tesoro published for
+ES0000012S22, 1.397260% of face, and the accrued interest the Bundesbank's
+published prices imply for DE000BU2Z072, whose 401-day first period exercises
+the long-period decomposition. Neither number is derivable from this
+repository, and either one would have failed the day the defect was written.
 
 **GraalVM native-image was evaluated and rejected.** Peak throughput on the hot
 valuation loop depends on C2's profile-guided inlining and loop unrolling,
@@ -265,7 +296,7 @@ unknown columns are ignored.
 |---|---|---|
 | `id` | yes | unique instrument identifier |
 | `issue_date`, `maturity_date` | yes | ISO-8601 `YYYY-MM-DD` |
-| `coupon_rate` | yes | **decimal fraction**: 8% is `0.08`, not `8` |
+| `coupon_rate` | yes | **decimal fraction**: 8% is `0.08`, not `8`. Must be below 1.0. A rate of exactly 0 requires `frequency = ZERO` |
 | `frequency` | yes | `ZERO`, `ANNUAL`, `SEMI_ANNUAL`, `QUARTERLY`, `MONTHLY` |
 | `day_count` | yes | see conventions above |
 | `face_value` | yes | redemption amount |
@@ -274,6 +305,13 @@ unknown columns are ignored.
 | `business_day_convention` | no | default `NONE` |
 | `end_of_month` | no | default `false` |
 | `stub_discounting` | no | `COMPOUNDED` (default) or `SIMPLE` |
+
+A genuine 0% coupon bond with real coupon dates, such as a 0% Bund, is
+therefore **not** expressible today: the loader insists that a zero rate means
+a single redemption flow. The prices coincide to the discounting basis, since
+zero coupons contribute nothing, but the exponents do not, so this is a real
+limitation rather than a notational one. It is recorded here instead of being
+hidden behind a plausible-looking result.
 
 `stub_discounting` selects how the fractional first period is discounted.
 `COMPOUNDED` is the textbook form, `(1 + y/m)^-w`, and is what most markets
@@ -288,7 +326,19 @@ path against ten prices Treasury itself published at auction.
 `quote_value`. Yields are decimal fractions; clean prices are per 100 of face.
 
 Percent-versus-decimal is the most common ingestion error in rates systems, so
-the loader insists rather than guesses.
+the loader bounds the magnitudes rather than guessing: a coupon rate above
+1.0, a yield quote above 1.0 in absolute value, or a clean price outside
+[1, 1000] is rejected with the file, the line and the likely cause. A single
+poisoned row in a thousand-bond file is the case that matters, because the
+other 999 make the run look successful.
+
+A quote file may name instruments the portfolio does not contain; the
+optional files may not. The asymmetry is deliberate. One market-data export
+covering a desk's whole universe is a normal way to price a subset of it,
+whereas an orphan row in a coupon schedule or an amortization file means the
+instrument it describes was meant to be in the portfolio and is missing. Every
+instrument in the portfolio must still have a quote, and a run with a missing
+quote fails rather than guessing.
 
 Three optional files extend the portfolio beyond plain bullet bonds. All are
 joined on `bond_id`, and a row naming an instrument that is not in the
@@ -321,6 +371,18 @@ ignored, so CCIL and FRED files load unedited. Observations more than a week
 apart are refused, because averaging those into one term structure produces a
 curve that never existed.
 
+The pillars are interpreted as **continuously compounded zero rates**:
+`ZeroCurve` discounts with `exp(-r·t)` and interpolates linearly on log
+discount factors. This matters when the input is a published **par** yield
+curve, which most sovereign curves including the FRED Treasury series are. A
+par yield is not a zero rate, and a zero rate quoted on an annual or
+semi-annual basis is not a continuously compounded one, so feeding either
+directly produces a curve that is self-consistent and still not the curve the
+publisher meant. Bootstrap or convert first. The engine cannot detect the
+difference, and the basis it reports against a single yield will absorb it
+silently, which is why this paragraph exists rather than a warning at load
+time.
+
 ---
 
 ## Curve-discounted valuation
@@ -347,9 +409,13 @@ points, which is the shape a credit spread should have and is the sanity check
 worth making on any curve output.
 
 Interpolation is log-linear in discount-factor space rather than linear in
-rates, which keeps implied forwards piecewise constant and discount factors
-monotone. Linear interpolation on rates can produce negative forwards between
-pillars, an arbitrage the engine should not be able to express. Outside the
+rates, which keeps implied forwards piecewise constant and preserves whatever
+monotonicity the pillars already have. Linear interpolation on rates can
+produce negative forwards between pillars, an arbitrage the engine should not
+be able to express. It preserves monotonicity rather than creating it:
+pillars that fall far enough in rate give discount factors above 1 that
+increase with tenor, and the constructor accepts them, which is why the
+invariant table says "on every curve tested" rather than "guaranteed". Outside the
 pillar range the curve extrapolates flat in rate, inventing no curvature it
 was not given.
 
@@ -467,6 +533,13 @@ section rather than rendering an empty one.
   and its metrics, and says so in place of its chart. Tables and JSON are never
   truncated.
 
+- `--benchmark` measures and prints repricing throughput. It is **off by
+  default**, because it reprices the whole book 120,000 times: on the
+  1248-instrument stress portfolio that turned a 1.2-second valuation into
+  2m47s, and it says nothing about the output of the run it is attached to.
+  The figures in `BENCHMARK.md` come from JMH (`make bench`), not from this
+  flag.
+
 - `--static-report` writes `report.html` with no script element at all. It is
   not a cut-down mode: the interactive report is progressive enhancement over
   exactly that document, so every table, every number and every chart is still
@@ -510,6 +583,10 @@ Each optional file adds its own section to both the JSON and the report:
 | `--elasticity <csv>` | the placement demand table and revenue curves |
 | `--curve <csv>` | curve-discounted prices, the basis and the spread to the curve, shown per instrument in the detail panel |
 
+An unrecognised option is rejected rather than ignored, so a mistyped
+`--elasticty` fails with exit code 2 instead of producing a complete and
+plausible report with a whole section quietly missing.
+
 A larger book changes nothing about how it is used.
 [`tests/resources/stress/`](tests/resources/stress/) is a 1248-instrument
 portfolio that exercises the same path:
@@ -528,9 +605,16 @@ Three things worth doing once the report is open. Click any row and read the
 conventions line under the heading, which is the quickest check that the
 engine parsed your term sheet the way you meant it. Sort by DV01 or by spread
 to find the instrument you actually care about. And compare the detail panel's
-ten-decimal figures against `valuations.json` for the same instrument, since
-they must agree exactly: the report never reformats a price, it displays the
-one the engine computed.
+figures against `valuations.json` for the same instrument. Every one of them
+is shown at ten decimals, including the risk metrics and the yield, which the
+panel prints as the decimal fraction the JSON stores rather than as a percent,
+so the two agree digit for digit. The report never reformats a price; it
+displays the one the engine computed. The cash-flow table carries its own
+check as two footer rows, the present-value column's sum and the dirty price
+scaled to face. They are shown to six decimals and agree there. They are not
+shown to ten, because the browser re-derives each present value from the
+inlined ten-decimal text rather than from the engine's binary doubles, which
+costs a few parts in 1e8 on a 1000-face instrument.
 
 If anything in the browser looks wrong, `valuations.json` is the authority and
 `--static-report` removes the browser from the question entirely.

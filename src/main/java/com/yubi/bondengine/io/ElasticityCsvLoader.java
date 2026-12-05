@@ -52,7 +52,7 @@ public final class ElasticityCsvLoader {
                     throw new IllegalArgumentException("duplicate demand row for '" + bondId + "'");
                 }
             } catch (IllegalArgumentException e) {
-                throw new IllegalArgumentException(row.location() + ": " + e.getMessage(), e);
+                throw new IllegalArgumentException(row.located(e.getMessage()), e);
             }
         }
 
