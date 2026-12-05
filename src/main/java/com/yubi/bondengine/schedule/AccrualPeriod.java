@@ -52,6 +52,15 @@ import java.util.Objects;
  * a period that was never contracted. Rolling real dates one way and notional
  * dates another is internally inconsistent whichever convention is preferred.
  *
+ * <p>Every extension is measured from the regular boundary, never from the
+ * notional bound next to it, for the same reason the schedule generator rolls
+ * from its anchor. quasiStart is already one roll away from that boundary, and
+ * month-end clamping does not compose: stepping back twice by six months from
+ * 31 March reaches 30 March, where the contract says 31 March. Taking k+1
+ * steps from the boundary in one go keeps the roll day contractual, and the
+ * end-of-month path hides the difference entirely because the clamp is
+ * idempotent there.
+ *
  * <p>isStub is carried structurally rather than inferred by comparing period
  * lengths. An odd period pays a prorated coupon, and under conventions whose
  * regular periods are not exactly one over the frequency (ACT/365F, ACT/360)
@@ -130,7 +139,9 @@ public record AccrualPeriod(
             return List.of(start, end);
         }
         if (couponsPerYear < 1 || 12 % couponsPerYear != 0) {
-            return List.of(min(quasiStart, start), max(quasiEnd, end));
+            throw new IllegalStateException("a period-relative day count needs a frequency that "
+                    + "divides 12 to derive notional periods, got " + couponsPerYear
+                    + " coupons per year");
         }
         int months = 12 / couponsPerYear;
         Deque<LocalDate> bounds = new ArrayDeque<>();
@@ -138,25 +149,17 @@ public record AccrualPeriod(
         bounds.addLast(quasiEnd);
         for (int k = 1; bounds.peekFirst().isAfter(start); k++) {
             guard(k);
-            bounds.addFirst(roll(quasiStart.minusMonths((long) months * k)));
+            bounds.addFirst(roll(quasiEnd.minusMonths((long) months * (k + 1))));
         }
         for (int k = 1; bounds.peekLast().isBefore(end); k++) {
             guard(k);
-            bounds.addLast(roll(quasiEnd.plusMonths((long) months * k)));
+            bounds.addLast(roll(quasiStart.plusMonths((long) months * (k + 1))));
         }
         return new ArrayList<>(bounds);
     }
 
     private LocalDate roll(LocalDate shifted) {
         return endOfMonth ? shifted.withDayOfMonth(shifted.lengthOfMonth()) : shifted;
-    }
-
-    private static LocalDate min(LocalDate a, LocalDate b) {
-        return a.isBefore(b) ? a : b;
-    }
-
-    private static LocalDate max(LocalDate a, LocalDate b) {
-        return a.isAfter(b) ? a : b;
     }
 
     private void guard(int k) {

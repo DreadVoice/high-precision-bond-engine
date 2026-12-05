@@ -403,7 +403,7 @@ them. Measured on the host in the table above, best of two runs:
 | Portfolio | Without `--benchmark` | With `--benchmark` |
 |---|---|---|
 | 7 instruments, 56 flows | 0.27 s | 0.30 s |
-| 1248 instruments, 139,342 flows | 1.16 s | 93.3 s |
+| 1248 instruments, 139,342 flows (at 2026-06-15) | 1.16 s | 93.3 s |
 
 On the stress portfolio 92.1 of those 93.3 seconds are the benchmark and the
 actual valuation is milliseconds, so the repository's own showcase command was
@@ -432,7 +432,7 @@ as `[date, amount, periods]` triples instead, at about 50 bytes.
 |---|---|---|---|
 | 7 instruments, 56 flows | 20,052 B | 55,767 B | 7 of 7 |
 | 7 instruments, `--static-report` | 20,052 B | 32,079 B | n/a |
-| 1248 instruments, 139,342 flows | 36.2 MB | 5.1 MB | 869 of 1248 |
+| 1248 instruments, 139,342 flows (at 2026-06-15) | 36.2 MB | 5.1 MB | 869 of 1248 |
 
 Inlined flows are capped at a 4 MB budget, which binds at 869 instruments. An
 instrument past it keeps its row and its metrics and says so in place of its
@@ -468,14 +468,21 @@ times:
 | Portfolio | Serial | Parallel | Speedup |
 |---|---|---|---|
 | 7 instruments, 55 flows | 1,649,123 val/s | 865,312 val/s | **0.05x** |
-| 1248 instruments, 139,342 flows | 711,644 val/s | 5,536,821 val/s | **7.78x** |
+| 1248 instruments, 139,342 flows (at 2026-06-15) | 711,644 val/s | 5,536,821 val/s | **7.78x** |
 
-The flow count in that row is the portfolio's current one. The two throughput
-figures were measured before the month-end roll correction, which moved the
-count by 358 flows, or 0.26%, by restoring a coupon date to 322 instruments
-whose roll day had been degrading. The ratio is unaffected at the quoted
-precision and the absolute figures were not re-measured, which is stated
-rather than quietly carried forward.
+A note on that flow count, because an earlier revision of this document got
+it wrong in an instructive way. The stress portfolio's remaining-flow count is
+a function of the valuation date, not a property of the file: 139,342 at
+2026-06-15 and 138,984 at 2026-06-30, because a later date has already retired
+358 coupons. Every row above is at 2026-06-15 and now says so. The figure had
+been carried unlabelled, and when a measurement at a different date disagreed
+it was attributed to the month-end roll correction. That attribution was
+wrong. Reconstructing the pre-fix iterative roll over the committed book
+changes 33,461 individual coupon dates across 119 instruments and changes the
+flow count by exactly zero, which is what you would expect from a fix that
+moves dates without adding or removing periods. The throughput figures above
+were not re-measured after that correction, which is worth disclosing on its
+own; it is not an explanation for a discrepancy that had a different cause.
 
 The small portfolio is twenty times slower parallel. That is not a defect to
 be tuned away: a fork-join barrier per repricing costs more than pricing seven
@@ -755,7 +762,7 @@ JDK. With a Temurin 21 and Maven 3.9.16 installed under `$HOME/.local` in WSL
 | Entry point | Environment | Result |
 |---|---|---|
 | `make run` | WSL2, GNU Make 4.4.1 | prices 7 instruments, golden hash |
-| `make test` | WSL2 | 267 tests pass |
+| `make test` | WSL2 | 276 tests pass |
 | `make clean`, and 10 targets under `make -n` | WSL2 | all parse and run |
 | `./run.sh` | WSL2 | golden hash |
 | `.\run.ps1` | Windows host | prices 7 instruments |

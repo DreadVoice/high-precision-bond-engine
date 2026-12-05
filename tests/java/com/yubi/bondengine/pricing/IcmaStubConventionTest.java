@@ -56,6 +56,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * expected figures are hand-derived from the contractual dates rather than
  * published, which is the honest description of them.
  *
+ * <p>Three of the vectors below exist because a fix for this convention was
+ * itself wrong twice. Notional periods must be extended from the regular
+ * boundary rather than from the notional bound beside it, since month-end
+ * clamping does not compose; a period that accrues zero days under a
+ * 30/360-family convention is legal rather than an internal error; and a
+ * first_coupon_date that merely restates the natural date must not mark a
+ * stub, which had been breaking the exact-par invariant under the two
+ * conventions whose regular periods are not one over the frequency. Each was
+ * found by varying a dimension the published vectors hold fixed.
+ *
  * <p>One published number is deliberately not asserted. The BOE's clean
  * price of 100.146 is not reproducible to its printed precision from its own
  * published yield of 3.383%: pure Rule 251 gives 100.1571, a residual of
@@ -218,6 +228,82 @@ class IcmaStubConventionTest {
                 "77 days inside a 184-day quasi-coupon period, not a full 41.25");
         assertEquals(77.0 / 184.0, last.periodsFromSettle() - previous.periodsFromSettle(), 1e-9,
                 "the final payment sits 0.418 periods after its predecessor, not a full period");
+    }
+
+    @Test
+    @DisplayName("notional periods are extended from the regular boundary, not the previous bound")
+    void notionalExtensionDoesNotRatchetOffTheRollDay() {
+        TermSheet front = new TermSheet("RATCHET-FRONT", LocalDate.of(2024, 5, 20),
+                LocalDate.of(2028, 3, 31), 0.05, Frequency.SEMI_ANNUAL,
+                DayCount.of("ACT/ACT"), 100.0, LocalDate.of(2025, 3, 31), null,
+                BusinessDayConvention.NONE, false);
+
+        CashFlow stub = firstFlow(front, LocalDate.of(2024, 11, 15));
+
+        assertEquals(5.0 * (133.0 / 366.0 + 0.5), stub.couponAmount(), PUBLISHED_COUPON_TOLERANCE,
+                "the notional period before 30 September 2024 is 31 March 2024, one roll from the "
+                        + "31 March boundary. Stepping back six months from the notional bound "
+                        + "instead reaches 30 March, because month-end clamping does not compose, "
+                        + "and a 183-day period becomes 184");
+    }
+
+    @Test
+    @DisplayName("a back stub spanning whole notional periods is bit-exact")
+    void backStubSpanningWholeNotionalPeriodsIsBitExact() {
+        TermSheet back = new TermSheet("RATCHET-BACK", LocalDate.of(2024, 5, 20),
+                LocalDate.of(2028, 3, 31), 0.05, Frequency.SEMI_ANNUAL,
+                DayCount.of("ACT/ACT"), 100.0, null, LocalDate.of(2026, 3, 31),
+                BusinessDayConvention.NONE, false);
+
+        List<CashFlow> flows = CashFlowBuilder.build(back, LocalDate.of(2024, 11, 15)).flows();
+        CashFlow last = flows.get(flows.size() - 1);
+
+        assertEquals(10.0, last.couponAmount(),
+                "31 March 2026 to 31 March 2028 is exactly four semi-annual notional periods, so "
+                        + "the coupon is exactly two years of interest and the assertion is an "
+                        + "equality. A roll day degrading to the 30th makes none of the four "
+                        + "fractions exactly one half and the total stops being bit-exact");
+    }
+
+    @Test
+    @DisplayName("a period that accrues nothing under its own convention is not an error")
+    void aZeroLengthPeriodYieldsAZeroCouponRatherThanThrowing() {
+        TermSheet monthly = new TermSheet("DEGENERATE", LocalDate.of(2026, 1, 30),
+                LocalDate.of(2031, 1, 30), 0.05, Frequency.MONTHLY,
+                DayCount.of("30E/360"), 100.0, null, null,
+                BusinessDayConvention.NONE, true);
+
+        List<CashFlow> flows = CashFlowBuilder.build(monthly, LocalDate.of(2026, 1, 30)).flows();
+
+        assertEquals(0.0, flows.get(0).couponAmount(),
+                "30E/360 assigns zero days to 30 January through 31 January, so the first period "
+                        + "of an end-of-month monthly bond issued on the 30th pays nothing. That "
+                        + "is the convention, not a malformed term sheet");
+        assertEquals(0.0, flows.get(0).periodsFromSettle());
+        assertEquals(1.0, flows.get(1).periodsFromSettle(),
+                "the following period is still a whole one, so exponents stay strictly increasing");
+    }
+
+    @ParameterizedTest(name = "par stays exact under {0} when first_coupon_date is redundant")
+    @CsvSource({"ACT/ACT", "ACT/365F", "ACT/360", "30/360", "30/360US", "30E/360"})
+    @DisplayName("a first_coupon_date that restates the natural date does not make a stub")
+    void redundantFirstCouponDateDoesNotBreakPar(String dayCount) {
+        TermSheet stated = new TermSheet("STATED", LocalDate.of(2024, 1, 15),
+                LocalDate.of(2029, 1, 15), 0.05, Frequency.SEMI_ANNUAL,
+                DayCount.of(dayCount), 100.0, LocalDate.of(2024, 7, 15), null,
+                BusinessDayConvention.NONE, false);
+
+        PricingResult priced = BondPricer.priceFromYield(stated, LocalDate.of(2024, 1, 15), 0.05);
+        List<CashFlow> flows = CashFlowBuilder.build(stated, LocalDate.of(2024, 1, 15)).flows();
+
+        assertEquals(100.0, priced.cleanPrice(), 1e-10,
+                dayCount + ": 15 July 2024 is the date the backward roll produces anyway, so the "
+                        + "first period is regular and par must stay exact. Treating the column's "
+                        + "presence as proof of irregularity paid a measured year fraction instead "
+                        + "of one over the frequency");
+        assertEquals(2.5, flows.get(0).couponAmount(), 1e-12, dayCount + ": a regular coupon");
+        assertEquals(1.0, flows.get(0).periodsFromSettle(), 1e-12,
+                dayCount + ": exponents must stay integers on a regular schedule");
     }
 
     @Test

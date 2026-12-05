@@ -44,7 +44,7 @@ and method are in `BENCHMARK.md`.
 The full test suite is a separate command, deliberately:
 
 ```sh
-./test.sh           # or: make test   (267 tests)
+./test.sh           # or: make test   (276 tests)
 ```
 
 Part of that suite runs over a generated out-of-sample portfolio of 1248
@@ -296,7 +296,7 @@ unknown columns are ignored.
 |---|---|---|
 | `id` | yes | unique instrument identifier |
 | `issue_date`, `maturity_date` | yes | ISO-8601 `YYYY-MM-DD` |
-| `coupon_rate` | yes | **decimal fraction**: 8% is `0.08`, not `8`. Must be below 1.0. A rate of exactly 0 requires `frequency = ZERO` |
+| `coupon_rate` | yes | **decimal fraction**: 8% is `0.08`, not `8`. Must be at most 1.0. A rate of exactly 0 in this column requires `frequency = ZERO` |
 | `frequency` | yes | `ZERO`, `ANNUAL`, `SEMI_ANNUAL`, `QUARTERLY`, `MONTHLY` |
 | `day_count` | yes | see conventions above |
 | `face_value` | yes | redemption amount |
@@ -306,12 +306,16 @@ unknown columns are ignored.
 | `end_of_month` | no | default `false` |
 | `stub_discounting` | no | `COMPOUNDED` (default) or `SIMPLE` |
 
-A genuine 0% coupon bond with real coupon dates, such as a 0% Bund, is
-therefore **not** expressible today: the loader insists that a zero rate means
-a single redemption flow. The prices coincide to the discounting basis, since
-zero coupons contribute nothing, but the exponents do not, so this is a real
-limitation rather than a notational one. It is recorded here instead of being
-hidden behind a plausible-looking result.
+That restriction is on the scalar column only, and it is narrower than an
+earlier revision of this file claimed. A genuine 0% coupon bond with real
+coupon dates, such as a 0% Bund, **is** expressible: give it a nominal rate in
+`coupon_rate` and an all-zero `--coupon-schedule` covering its life in two or
+more steps. That produces the real coupon dates, zero coupon amounts and the
+correct period-space exponents, which is the whole point. The scalar column
+rejects a bare 0 because a zero rate with no schedule is almost always a
+missing field rather than a zero-coupon bond, and `Frequency.ZERO` says the
+same thing unambiguously. The earlier text called this a limitation of the
+engine; it is a limitation of one column with a documented way round it.
 
 `stub_discounting` selects how the fractional first period is discounted.
 `COMPOUNDED` is the textbook form, `(1 + y/m)^-w`, and is what most markets
@@ -614,7 +618,7 @@ check as two footer rows, the present-value column's sum and the dirty price
 scaled to face. They are shown to six decimals and agree there. They are not
 shown to ten, because the browser re-derives each present value from the
 inlined ten-decimal text rather than from the engine's binary doubles, which
-costs a few parts in 1e8 on a 1000-face instrument.
+costs up to about 5e-8 in the units of the printed amount.
 
 If anything in the browser looks wrong, `valuations.json` is the authority and
 `--static-report` removes the browser from the question entirely.

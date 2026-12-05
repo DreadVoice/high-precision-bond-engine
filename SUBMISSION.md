@@ -66,7 +66,7 @@ any source reads the clock.
 
 1248 generated out-of-sample instruments cover day-of-month 29-31, February
 29, every convention, stubs, step-ups and amortization; they found a Brent
-bracket overflowing on 50-year monthly bonds. **267 tests passing.**
+bracket overflowing on 50-year monthly bonds. **276 tests passing.**
 
 ## 6. Empirical Benchmarks & Performance Metrics
 

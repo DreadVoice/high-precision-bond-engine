@@ -26,6 +26,14 @@ import java.util.Set;
  * in the eighth decimal place. In period space the exponents are exactly 1,
  * 2, 3 and so on, and par holds to the last bit.
  *
+ * <p>A coupon period can legitimately accrue nothing. A 30/360-family
+ * convention assigns zero days to 30 March through 31 March, so a monthly
+ * end-of-month bond issued on the 30th has a first period that pays no
+ * interest at all. That is what the convention says, not a malformed term
+ * sheet, so it yields a zero coupon at a zero exponent rather than an
+ * internal error; seven instruments in the shipped stress portfolio are of
+ * exactly that shape and used to throw when priced on their own issue date.
+ *
  * <p>Regular periods advance the exponent by exactly one, as an integer
  * increment rather than a measured length, so the par invariant stays
  * bit-exact. A stub advances it by its own measured length in quasi-coupon
@@ -108,10 +116,7 @@ public final class CashFlowBuilder {
         AccrualPeriod current = periods.get(firstFuture);
         double elapsed = current.accruedFraction(settlement, dc, m);
         double full = current.length(dc, m);
-        if (full <= 0.0) {
-            throw new IllegalStateException(ts.id() + ": degenerate current coupon period");
-        }
-        double w = elapsed / full;
+        double w = full <= 0.0 ? 0.0 : elapsed / full;
 
         double accrued = couponFor(ts, current, m) * w;
 

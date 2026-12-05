@@ -26,6 +26,15 @@ import java.util.List;
  * Re-deriving each boundary from the anchor keeps the roll day contractual
  * and matches market convention.
  *
+ * <p>A first_coupon_date that merely restates the date the backward roll
+ * would have produced anyway does not make the first period odd, so it does
+ * not mark a stub. Treating the column's presence as proof of irregularity
+ * paid the first coupon as a measured year fraction instead of one over the
+ * frequency, which under ACT/365F and ACT/360 pushed every exponent off
+ * integer spacing and broke the exact-par invariant by up to 3.4e-4 of face.
+ * The conventions whose regular periods really are one over the frequency hid
+ * it completely.
+ *
  * <p>Nothing here is hardcoded per instrument. Stubs, end-of-month rolls and
  * frequency are all parameters of the term sheet, so an unseen bond is
  * handled by the same code path as a sample one.
@@ -102,7 +111,10 @@ public final class ScheduleGenerator {
             }
         }
 
-        boolean frontStub = ts.firstCouponDate() != null || !cursor.equals(regularStart);
+        boolean naturalFirstPeriod = ts.firstCouponDate() != null
+                && ts.issueDate().equals(minusPeriod(ts.firstCouponDate(), months, eom, 1));
+        boolean frontStub = (ts.firstCouponDate() != null && !naturalFirstPeriod)
+                || !cursor.equals(regularStart);
         boolean backStub = ts.penultimateCouponDate() != null;
 
         if (!regularStart.equals(dates.peekFirst())) {

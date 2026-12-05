@@ -320,7 +320,7 @@
         + "to the dirty price scaled to this instrument's face value of "
         + fixed(ins.faceValue, 2) + ". They are shown to six decimals, not ten, because this "
         + "page re-derives each present value from ten-decimal text rather than from the "
-        + "engine's own doubles, which costs a few parts in 1e8."
+        + "engine's own doubles, which costs up to about 5e-8 of a unit."
         + (ins.stub === "SIMPLE"
           ? " The discount factors shown already carry the Appendix B simple-interest "
             + "adjustment to the fractional first period, so the column sums with no further "
