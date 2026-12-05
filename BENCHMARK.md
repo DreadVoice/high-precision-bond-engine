@@ -209,90 +209,245 @@ slack: the maximum is smooth, so its second derivative vanishes there and a
 derivative-free search on a `double` objective cannot resolve the argmax better
 than about sqrt(machine epsilon) relatively, whatever the iteration count.
 
+## Independent cross-check on 59 real Treasuries
+
+The suite's own golden hash proves the engine is self-consistent, not that it is
+right. To test correctness, a second AI agent was given no access to this
+repository (no source, no tests, no output, no docs) and briefed only on public
+data sources and an output schema. It fetched real instruments and wrote its own
+Python pricer from the standard formulas.
+
+**Data.** 59 US Treasury notes and bonds from the TreasuryDirect auction
+web service, maturities 2028-01-31 to 2056-11-15, coupons 3.375% to 5.375%,
+quoted at real published auction stop-out prices and yields. Two CUSIPs were
+re-fetched independently to confirm the transcription: `91282CGH8` (dated
+2026-01-31, matures 2028-01-31, 3.500%, price 99.846980) and `912810UW6` both
+matched the supplied CSVs exactly.
+
+**Settlement 2026-12-07**, a coupon date for none of the 59, so every row
+exercises accrual and the fractional-period path.
+
+Everything needed to re-run this is in `tests/resources/crosscheck/`: the 59
+term sheets, the quotes, the reference implementation's results, its provenance
+and method notes in `SOURCE.md`, and `verify-appendix-b.py`, which re-fetches
+the auction records and reproduces the convention table below from scratch.
+
+**Result.** All 59 instruments, all eight metrics:
+
+| Metric | Max abs diff | Mean abs diff | Count > 1e-6 |
+|---|---|---|---|
+| clean price | 4.80e-09 | 1.15e-09 | 0 |
+| accrued interest | 4.80e-09 | 2.58e-09 | 0 |
+| dirty price | 4.90e-09 | 2.39e-09 | 0 |
+| yield to maturity (%) | 4.90e-09 | 1.45e-09 | 0 |
+| Macaulay duration | 5.00e-09 | 2.70e-09 | 0 |
+| modified duration | 4.90e-09 | 2.27e-09 | 0 |
+| DV01 | 5.00e-09 | 2.56e-09 | 0 |
+| convexity | 5.00e-09 | 2.62e-09 | 0 |
+
+The reference published 8 decimal places, so its rounding floor is 5e-9. Every
+metric agrees at that floor: there is not one disagreement above the precision
+reported. Both implementations independently chose to discount in coupon-period
+space with the fractional period compounded, which is what makes this a test of
+the arithmetic rather than of a convention.
+
+### What independence bought: the Treasury Appendix B convention
+
+The isolated agent also reported a convention gap neither implementation had,
+which was then verified here from scratch against published prices.
+
+Treasury's own auction mathematics (31 CFR Part 356, Appendix B) discounts the
+fractional first period with **simple** interest and compounds only the whole
+periods after it:
+
+```
+dirty_AppB = [ sum_k CF_k / (1 + y/f)^(k-1) ] / (1 + (y/f) * w)
+```
+
+The textbook form this engine implements compounds that fractional period too:
+
+```
+dirty = sum_k CF_k / (1 + y/f)^(w + k - 1)
+```
+
+Pricing real auction records from their published high yield at their own issue
+settlement, 10 settlements across 4 CUSIPs, all mid-period:
+
+| CUSIP | Settlement | Accrued days | Published price | Appendix B error | Compounded error |
+|---|---|---|---|---|---|
+| `912810UW6` | 2026-10-15 | 61/184 | 92.889131 | 7.70e-07 | **7.95e-03** |
+| `912810UW6` | 2026-09-15 | 31/184 | 97.262274 | 6.63e-07 | 4.67e-03 |
+| `912810UW6` | 2026-08-17 | 2/184 | 98.627017 | 1.24e-07 | 3.48e-04 |
+| `912810UV8` | 2026-07-24 | 70/184 | 97.977958 | 2.86e-07 | 7.56e-03 |
+| `912810UV8` | 2026-06-22 | 38/184 | 100.909218 | 7.22e-07 | 4.90e-03 |
+| `912810UV8` | 2026-06-01 | 17/184 | 98.481099 | 5.43e-07 | 2.63e-03 |
+| `91282CQB0` | 2026-03-02 | 2/182 | 99.846770 | 3.38e-07 | 1.59e-04 |
+| `912810UT3` | 2026-04-30 | 74/181 | 96.735962 | 4.64e-07 | 6.86e-03 |
+| `912810UT3` | 2026-03-31 | 44/181 | 97.551352 | 1.95e-07 | 5.09e-03 |
+| `912810UT3` | 2026-03-02 | 15/181 | 99.492967 | 6.90e-09 | 2.00e-03 |
+
+Appendix B reproduces every published price to at worst 7.7e-07. The compounded
+form misses by up to 7.95e-03 per 100, and the error grows with both the
+fraction of the period elapsed and the maturity.
+
+The two forms are algebraically identical when `w = 1`, that is when settlement
+falls on a coupon date. That is why the par invariant, the round-trip test and
+the whole existing suite pass under either: the suite never asked the question.
+It is also why the cross-check above agrees to 5e-9 while both implementations
+share the same gap against Treasury.
+
+**Status: documented, not implemented.** The engine prices to the general market
+convention, which is correct for the Indian G-Sec and corporate instruments this
+challenge supplied. It does not reproduce US Treasury auction prices mid-period,
+and that is now a known limitation rather than an unknown one. Closing it is a
+bounded change, a compounding mode on the discounting path plus these ten
+published prices as test vectors, and the table above is the test data it would
+need.
+
 ## JMH throughput benchmarks
 
-Measured on JDK 26 (build 26+35-2893), 16 logical processors, Windows 11, with
-each fork pinned to a fixed 512MB heap. Two forks per configuration, three
-warmup and five measurement iterations of two seconds each, `Blackhole` on every
-result. Raw output in `benchmarks/jmh-result.json`.
+Measured on JDK 26 (build 26+35-2893), Windows 11, Intel i5-12500H, each fork
+pinned to a fixed 512MB heap, `Blackhole` on every result.
 
 ```sh
 make bench          # or: cd benchmarks && mvn package && java -jar target/benchmarks.jar
 ```
 
 Portfolios are randomly generated from a fixed seed (42), semi-annual ACT/ACT,
-maturities spread from six months to twenty-five years, which averages 26 to 33
-cash flows per bond rather than the 8 in the sample portfolio. Per-bond figures
-are therefore not comparable with the indicative number the CLI prints on the
-sample data; per-cash-flow figures are.
+maturities spread from six months to twenty-five years, averaging 26 to 33 cash
+flows per bond rather than the 8 in the sample portfolio. Per-bond figures are
+therefore not comparable with the indicative number the CLI prints on sample
+data; per-cash-flow figures are. Flow counts are exact, not estimated: 333,
+26,128 and 2,638,638, read from `BondBatch.cashFlowCount()` on the same seeded
+portfolios.
 
-| Benchmark | Bonds | Cash flows | ops/s | Error | Bond valuations/s | ns per bond | ns per cash flow |
-|---|---|---|---|---|---|---|---|
-| `batchVectorised` | 10 | 333 | 325,211.9 | 66.2% | 3,252,119 | 307.5 | 9.23 |
-| `batchVectorised` | 1,000 | 26,128 | 4,139.1 | 62.4% | 4,139,141 | 241.6 | 9.25 |
-| `batchVectorised` | 100,000 | 2,638,638 | 60.5 | 16.1% | 6,053,700 | 165.2 | 6.26 |
-| `perBondReference` | 10 | 333 | 25,637.8 | 10.3% | 256,378 | 3,900.5 | 117.13 |
-| `perBondReference` | 1,000 | 26,128 | 549.5 | 53.7% | 549,463 | 1,820.0 | 69.66 |
-| `perBondReference` | 100,000 | 2,638,638 | 6.2 | 34.2% | 624,700 | 1,600.8 | 60.67 |
+### The first set of figures was invalid, and the reason is the CPU
 
-Headline figure: **6.05M bond valuations per second** on a 100,000-bond
-portfolio of 2.64M cash flows, at **6.26ns per discounted cash flow**, which is
-**9.69x** the per-bond reference path.
+The i5-12500H is a hybrid part: 4 performance cores (logical 0-7 with SMT) and 8
+efficiency cores (logical 8-15). A single-threaded JMH fork runs on whichever
+the Windows scheduler gives it, and the two differ by more than a factor of two.
+JMH's fork-to-fork variance then silently conflates core placement with
+measurement noise.
+
+This was found by re-running one configuration three ways, 3 forks of 5
+iterations each, using `start /affinity` so the forked JVMs inherit the mask:
+
+| `batchVectorised` @ 100,000 | Score (ops/s) | Error |
+|---|---|---|
+| pinned to P-cores (`/affinity FF`) | 57.812 | ±10.2% |
+| pinned to E-cores (`/affinity FF00`) | 25.927 | ±11.3% |
+| unpinned, scheduler's choice | 26.094 | ±13.0% |
+
+The P/E gap is **2.23x**, and left unpinned this machine lands on E-cores. That
+single fact explains three things that had looked like separate puzzles:
+
+- The originally published 60.5 ops/s was a P-core measurement reported without
+  saying so. It was not wrong, it was unlabelled and under-sampled.
+- A 6-fork unpinned re-run scored 28.9 ops/s, roughly half, and looked like a
+  regression. It was not: it was mostly E-core forks.
+- Within that run, per-fork means fell from 34.8 to 25.4, which reads like
+  thermal throttling. It is forks landing on different core types. The
+  compute-bound `yieldFromPrice` showed no such drift, which thermal throttling
+  would not spare.
+
+Every figure below is therefore **pinned to P-cores and labelled as such**, 3
+forks of 5 measurement iterations, 15 samples per configuration.
+
+| Benchmark | Bonds | Cash flows | ops/s | Error | Bond valuations/s | ns per flow |
+|---|---|---|---|---|---|---|
+| `batchVectorised` | 10 | 333 | 545,180.5 | ±9.7% | 5,451,805 | 5.51 |
+| `batchVectorised` | 1,000 | 26,128 | 6,391.2 | ±11.9% | 6,391,222 | 5.99 |
+| `batchVectorised` | 100,000 | 2,638,638 | 57.8 | ±10.2% | 5,781,200 | 6.56 |
+| `perBondReference` | 10 | 333 | 70,416.7 | ±6.4% | 704,167 | 42.65 |
+| `perBondReference` | 1,000 | 26,128 | 720.9 | ±10.0% | 720,852 | 53.09 |
+| `perBondReference` | 100,000 | 2,638,638 | 6.9 | ±9.2% | 688,700 | 55.03 |
+
+Headline figure: **5.78M bond valuations per second** on a 100,000-bond
+portfolio of 2.64M cash flows, at **6.56ns per discounted cash flow**, which is
+**8.39x** the per-bond reference path.
 
 ### What the error bars mean
 
-The small-portfolio scores carry 62 to 66 percent error and should not be
-quoted as performance numbers. The cause is structural rather than mysterious:
-at ten bonds one operation is three microseconds of work, so scheduler jitter
-and nursery churn from the `double[n]` result array allocated per call dominate
-the measurement. The 100,000-bond configuration does 16 milliseconds of work per
-operation and lands at 16 percent, which is the only configuration here worth
-drawing a conclusion from. Reporting all three with their intervals is more
-useful than reporting the flattering one without.
+Pinning fixed the error bars as well as the scores. The small-portfolio
+configurations previously carried 62 to 66 percent error and were explicitly not
+quotable; pinned, every configuration lands between 6 and 12 percent, because
+most of what looked like jitter at ten bonds was core-placement variance across
+forks rather than scheduler noise within them. All six configurations are now
+worth quoting, with their intervals.
 
 ### Vectorised against reference
 
-The speedup is not constant across portfolio size (12.68x, 7.53x, 9.69x), and
-the reason is in the last column rather than in the vectorised path. The
-reference path regenerates each bond's schedule on every call, which costs
-117ns per cash flow at ten bonds and amortises down to 61ns at 100,000 as the
-JIT warms. The vectorised path does that work once in `BondBatch.of` and then
-scans flat arrays.
+| Portfolio | Speedup |
+|---|---|
+| 10 | 7.74x |
+| 1,000 | 8.87x |
+| 100,000 | 8.39x |
 
-### The memory-bandwidth wall is not where section 7 of the write-up expected
+The speedup is roughly flat at 8 to 9x, and notably it is *not* the 12.68x,
+7.53x, 9.69x previously recorded. That earlier spread was core-placement
+artefact: the ratio of two benchmarks measured on different core types is
+meaningless, and the apparent structure in it invited explanation it did not
+deserve. The reference path regenerates each bond's schedule on every call; the
+vectorised path does that once in `BondBatch.of` and then scans flat arrays.
+That is a constant-factor difference, and a roughly constant speedup is what it
+should produce.
 
-Per-cash-flow cost was predicted to degrade once the cash-flow arrays stopped
-fitting in cache. At 100,000 bonds the two `double[]` arrays total roughly 42MB,
-far past any L3, and the cost per cash flow did not degrade: it *improved*, from
-9.25ns at 26 thousand flows to 6.26ns at 2.64 million. The sequential scan is
-evidently prefetching well enough that bandwidth is not yet the binding
-constraint, and the smaller configurations were paying per-call overhead that
-the large one amortises away.
+### Cost per flow degrades with scale, mildly
 
-So the honest statement is that the bandwidth wall sits above this scale, not at
-it. The remediations listed in the write-up (cache-resident blocking, the Vector
-API, parallelising across bonds) remain the right ordered list for when it does
-bind, but nothing measured here establishes that they are needed yet. The
-write-up has been corrected to say so.
+This reverses what this file and the write-up previously claimed.
+
+| Bonds | Flows | `batchVectorised` ns/flow | `perBondReference` ns/flow |
+|---|---|---|---|
+| 10 | 333 | 5.51 | 42.65 |
+| 1,000 | 26,128 | 5.99 | 53.09 |
+| 100,000 | 2,638,638 | 6.56 | 55.03 |
+
+At 100,000 bonds the two `double[]` arrays total roughly 42MB, far past any L3,
+and cost per flow is **19% worse** than at 333 flows. The memory hierarchy does
+bind. It binds mildly, 19% across four orders of magnitude of portfolio size,
+but the direction is the one originally predicted.
+
+The previous claim here was the opposite: that cost per flow *improved* from
+9.25ns to 6.26ns, so the bandwidth wall sat above this scale. Both of those
+numbers came from unpinned runs, and the comparison put an E-core measurement of
+the small portfolio against a P-core measurement of the large one. The
+"improvement" was the core-type gap, not the cache. Pinned, both the vectorised
+and the reference path degrade monotonically with size, which is what a memory
+effect looks like and what a JIT-warming effect would not.
+
+So the remediations the write-up lists (cache-resident blocking, the Vector API,
+then parallelising across bonds) are not hypothetical headroom for some larger
+scale. The first of them would pay off at the scale measured here. 19% is not
+dramatic, and nothing here justifies reaching for the Vector API yet, but the
+honest statement is that the wall is at this scale, not above it.
 
 ### Yield solve latency
 
-| Benchmark | Reported | Error |
-|---|---|---|
-| `yieldFromPrice` | 5.600 us | 5.5% |
-| `yieldFromPrice` | 5.938 us | 7.8% |
-| `yieldFromPrice` | 5.939 us | 15.9% |
+All configurations invert the same instrument, a 24-year semi-annual bond with
+49 remaining cash flows, because the benchmark prices `portfolio.get(0)` and
+`Random(42L)` is reseeded per trial, so the first bond is identical at every
+portfolio size.
 
-All three configurations invert the same instrument, a 24-year semi-annual bond
-with 49 remaining cash flows, since the benchmark prices `portfolio.get(0)` and
-the seed is fixed; the three rows are effectively independent repeats, which is
-why they agree to within six percent where the batch figures do not.
+| `yieldFromPrice` @ 100,000 | Latency | Error |
+|---|---|---|
+| P-cores | 5.81 us | ±7.2% |
+| E-cores | 11.30 us | ±15.0% |
+
+The P-core figure of 5.81us agrees with the 5.6 to 5.9us originally recorded,
+which is further confirmation that the original run was P-core throughout.
+
+Because the work is identical at every size, the three sizes should score
+identically, and unpinned they did not: 9.96us, 10.35us and 14.68us. The
+spread is not solve cost. At 100,000 bonds the live set is ~42MB inside a 512MB
+heap, so the one bond's schedule generation runs against a colder cache and more
+GC pressure. It is the same memory effect as the section above, showing up in a
+benchmark that does not itself scale.
 
 Roughly six microseconds for a Newton inversion of 49 cash flows is dominated
 not by the three to four iterations but by `CashFlowBuilder.build`, which
-regenerates the schedule on entry. That is the same O(periods) per bond per
-settlement cost identified in the write-up's scalability section, and it is the
-one concrete caching opportunity the measurements point at.
+regenerates the schedule on entry. That is the O(periods) per bond per
+settlement cost identified in the write-up's scalability section, and it remains
+the one concrete caching opportunity the measurements point at.
 
 ## Container verification
 
