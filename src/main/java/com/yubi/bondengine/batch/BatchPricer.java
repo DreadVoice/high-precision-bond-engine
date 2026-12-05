@@ -16,6 +16,12 @@ import java.util.List;
  * claim meaningful, because a fast path with no reference to check it
  * against is not an optimisation, it is an assertion.
  *
+ * <p>A bond quoted under the Treasury stub convention needs its present
+ * value divided by the simple-interest factor rather than the compounded
+ * one, and because every exponent in the period-space formula is
+ * {@code w + (k - 1)}, that is a single scalar correction per bond instead
+ * of a second summation. The cash-flow scan is identical either way.
+ *
  * <p>The loop is single-threaded by design. Parallelising across bonds would
  * be trivially correct, since bonds are independent, but the accumulation
  * within each bond must stay ordered, and a thread pool would make the
@@ -35,6 +41,7 @@ public final class BatchPricer {
         final int[] offsets = batch.offsets();
         final int[] ppy = batch.periodsPerYear();
         final double[] faces = batch.faceValues();
+        final boolean[] simpleStub = batch.simpleStub();
 
         final int n = batch.size();
         double[] dirty = new double[n];
@@ -53,6 +60,11 @@ public final class BatchPricer {
             for (int k = from; k < to; k++) {
 
                 pv += amounts[k] * Math.exp(-periods[k] * logGrowth);
+            }
+            if (simpleStub[b]) {
+                final double i = yields[b] / ppy[b];
+                final double w = periods[from];
+                pv *= Math.exp(w * logGrowth) / (1.0 + i * w);
             }
             dirty[b] = pv * 100.0 / faces[b];
         }

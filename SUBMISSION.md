@@ -18,7 +18,7 @@ at 8%, a mis-counted day is ~219,000; "approximately right" is a defect.
 Supply term sheets and quotes as CSV plus an explicit valuation date; receive
 prices, accrued interest, YTM, sensitivities and cash-flow schedules as JSON,
 plus an HTML report. An elasticity file adds revenue analysis; `demand_model` is
-required, since a point elasticity pins a slope, not a curve.
+required: a point elasticity pins a slope, not a curve.
 
 Trade-offs. **Java 21, zero runtime dependencies**: reproducibility over
 convenience; sealed types and records move invariants into the compiler. **Tests outside the container build**: the mandate
@@ -27,8 +27,7 @@ covers the solution, not the suite.
 ## 3. User Interface Design
 
 A CLI, plus a static HTML report (inline SVG, no JS) plotting
-price/yield with the quoted point marked: two invariants visible, it slopes down
-and bends.
+price/yield with the quoted point marked: two invariants made visible.
 
 ## 4. System Architecture & Technical Approach
 
@@ -37,14 +36,13 @@ Present value of remaining flows, time in **coupon periods** not years:
 `P = Σ cᵢ(1 + y/m)^(−nᵢ)`, `nᵢ = (1 − w) + (i − 1)`
 
 `w` the elapsed fraction of the current period.
-In year space a semi-annual bond settling on a
-coupon date discounts by (actual days)/365, not 0.5, so par fails in the
-eighth decimal; in period space exponents are exactly 1, 2, 3 and par holds
-exactly.
+In year space a semi-annual bond on a coupon
+date discounts by (actual days)/365, not 0.5, so par fails in the eighth
+decimal; in period space the exponents are integers and par is exact.
 
 Yield inversion: Newton on the analytic derivative, with a Brent
 fallback bracketed by monotonicity of PV in yield, since Newton diverges on
-long-dated low-coupon bonds. `DayCount` is sealed, so the compiler proves every
+long-dated low-coupon bonds. Sealed `DayCount` makes the compiler prove every
 dispatch exhaustive.
 
 Throughput path: the portfolio flattens into **struct-of-arrays**, amounts and
@@ -53,16 +51,16 @@ exponents in two contiguous `double[]`, so the hot loop is a sequential scan.
 ## 5. Invariants, Concurrency & Edge Conditions
 
 Tested: par exact to 1e-10 under every convention; `dirty == clean + accrued` to
-1e-12; price strictly decreasing in yield; round-trip parity over 400
-instruments; sensitivities matching finite differences; byte-identical output
+1e-12; price strictly decreasing in yield; round-trip parity; sensitivities
+matching finite differences; byte-identical output
 against a golden hash.
 
 Float reductions stay single-threaded: addition is not associative, so parallel
 summation breaks bit-reproducibility. A static test fails the build if any
 source reads the clock.
 
-Edge cases: zero-coupon and negative yields; front and back stubs; end-of-month rolls; step-up coupons; amortizing principal, where par generalises to the outstanding balance.
-**172 tests passing.**
+Edge cases are generated, not hand-picked: 1248 out-of-sample instruments covering day-of-month 29-31, February 29, every day count and business-day convention, stubs, step-ups, amortization, zero-coupon and negative yields. It found a Brent bracket overflowing on 50-year monthly bonds.
+**235 tests passing.**
 
 ## 6. Empirical Benchmarks & Performance Metrics
 
@@ -80,8 +78,7 @@ every figure halves (`BENCHMARK.md`).
 
 I expected **memory bandwidth** to bind, and it does, mildly: pinned, cost per
 flow rises 5.51ns to 6.56ns from 333 flows to 2.64M across 42MB, 19%. An earlier
-draft claimed the reverse, comparing an E-core small portfolio against a P-core
-large one. Remediations: cache-resident blocking, the Vector API, then
+draft claimed the reverse, having compared E-core small against P-core large. Remediations: cache-resident blocking, the Vector API, then
 parallelising *across* bonds. Schedule generation dominates that solve; caching
 removes it.
 
@@ -94,20 +91,21 @@ agent, denied this repository and given only public sources and an output schema
 wrote its own Python pricer over 59 real Treasuries from TreasuryDirect. All 59 agreed to 5e-9, the printing floor, on all eight metrics.
 Isolation makes agreement evidence, not echo.
 
-**Case 1.** An AI test asserted DV01 matches a 1bp reprice to 1e-5; it failed by 2.85e-5. The test was wrong, not the engine: DV01 is
+**Case 1.** An AI test asserted DV01 matches a 1bp reprice to 1e-5; it failed by 2.85e-5. Not the engine: DV01 is
 *first-order*, the residual exactly the convexity term `0.5·C·P·h²`.
 Fix: assert that identity to 1e-7.
 
-**Case 2.** A generated test asserted 10,000 per 100 face is unreachable and
-must throw. It is not: PV decreases strictly in yield, so every positive price
-is reachable at a negative yield. Fix: assert one that round-trips, plus a
-target beyond the solver's domain floor.
+**Case 2.** A generated test asserted 10,000 per 100 face
+must throw as unreachable. It is not: PV decreases strictly in yield, so every
+positive price is reachable at some negative yield. Fix: assert one that round-trips, plus a
+target below the domain floor.
 
 **Case 3.** An AI-generated JMH module declared its annotation processor
-`provided`, which JDK 23 stopped honouring: the build passed, only running it
+`provided`, which JDK 23 stopped honouring: the build passed, running it
 failed. Likewise `run.sh` at mode 644.
 
 **Case 4.** It found a gap neither implementation had: Treasury's auction math
 (31 CFR 356 App. B) discounts the fractional first period with *simple* interest
 where the textbook form compounds it. Identical on a coupon date, so par hides
-it; 0.0086 per 100 on a 30-year.
+it; 0.0086 per 100 on a 30-year. Now implemented and pinned to ten published
+prices.

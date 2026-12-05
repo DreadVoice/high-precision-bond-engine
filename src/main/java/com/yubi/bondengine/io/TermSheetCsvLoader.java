@@ -3,6 +3,7 @@ package com.yubi.bondengine.io;
 import com.yubi.bondengine.conventions.BusinessDayConvention;
 import com.yubi.bondengine.conventions.DayCount;
 import com.yubi.bondengine.conventions.Frequency;
+import com.yubi.bondengine.conventions.StubDiscounting;
 import com.yubi.bondengine.domain.TermSheet;
 
 import java.nio.file.Path;
@@ -16,7 +17,16 @@ import java.util.Set;
  *
  * <p>Required columns are id, issue_date, maturity_date, coupon_rate,
  * frequency, day_count and face_value. Optional ones are first_coupon_date,
- * penultimate_coupon_date, business_day_convention and end_of_month.
+ * penultimate_coupon_date, business_day_convention, end_of_month and
+ * stub_discounting.
+ *
+ * <p>stub_discounting is COMPOUNDED when absent, which is what the textbook
+ * price formula does and what most markets quote. SIMPLE selects the US
+ * Treasury auction convention of 31 CFR Part 356 Appendix B, where the
+ * fractional first period earns simple interest. The column exists because
+ * that choice is not derivable from the dates: two instruments with
+ * identical schedules can be quoted under either convention, and they differ
+ * only when settlement falls between coupon dates.
  *
  * <p>coupon_rate is a decimal fraction: 8 percent is 0.08. This is stated in
  * the README because percent-versus-decimal is the single most common
@@ -51,7 +61,9 @@ public final class TermSheetCsvLoader {
                         row.dateOrNull("first_coupon_date"),
                         row.dateOrNull("penultimate_coupon_date"),
                         BusinessDayConvention.of(row.stringOr("business_day_convention", "NONE")),
-                        row.booleanOr("end_of_month", false)));
+                        row.booleanOr("end_of_month", false))
+                        .withStubDiscounting(
+                                StubDiscounting.of(row.stringOr("stub_discounting", ""))));
             } catch (IllegalArgumentException e) {
 
                 throw new IllegalArgumentException(row.location() + ": " + e.getMessage(), e);

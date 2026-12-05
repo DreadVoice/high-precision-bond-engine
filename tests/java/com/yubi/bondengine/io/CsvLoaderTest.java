@@ -1,5 +1,6 @@
 package com.yubi.bondengine.io;
 
+import com.yubi.bondengine.conventions.StubDiscounting;
 import com.yubi.bondengine.domain.TermSheet;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -168,5 +169,44 @@ class CsvLoaderTest {
 
         Path empty = write("e.csv", "");
         assertThrows(IllegalArgumentException.class, () -> TermSheetCsvLoader.load(empty));
+    }
+
+    @Test
+    @DisplayName("stub_discounting is read when present and defaults to COMPOUNDED when absent")
+    void stubDiscountingColumnIsHonoured() throws IOException {
+        Path p = write("s.csv",
+                "id,issue_date,maturity_date,coupon_rate,frequency,day_count,face_value,stub_discounting",
+                "TEXTBOOK,2024-01-15,2029-01-15,0.08,SEMI_ANNUAL,ACT/ACT,1000,COMPOUNDED",
+                "TREASURY,2024-01-15,2029-01-15,0.08,SEMI_ANNUAL,ACT/ACT,1000,SIMPLE",
+                "BLANK,2024-01-15,2029-01-15,0.08,SEMI_ANNUAL,ACT/ACT,1000,");
+        Path withoutColumn = write("n.csv",
+                "id,issue_date,maturity_date,coupon_rate,frequency,day_count,face_value",
+                "TEXTBOOK,2024-01-15,2029-01-15,0.08,SEMI_ANNUAL,ACT/ACT,1000");
+
+        List<TermSheet> loaded = TermSheetCsvLoader.load(p);
+        Map<String, TermSheet> byId = loaded.stream().collect(
+                java.util.stream.Collectors.toMap(TermSheet::id, ts -> ts));
+
+        assertEquals(StubDiscounting.COMPOUNDED, byId.get("TEXTBOOK").stubDiscounting());
+        assertEquals(StubDiscounting.SIMPLE, byId.get("TREASURY").stubDiscounting());
+        assertEquals(StubDiscounting.COMPOUNDED, byId.get("BLANK").stubDiscounting(),
+                "an empty cell must mean the default, not a parse failure");
+        assertEquals(byId.get("TEXTBOOK"), TermSheetCsvLoader.load(withoutColumn).get(0),
+                "omitting the column entirely must give the same term sheet as spelling out the default");
+    }
+
+    @Test
+    @DisplayName("an unknown stub convention is rejected and the message locates the row")
+    void unknownStubDiscountingRejected() throws IOException {
+        Path p = write("sb.csv",
+                "id,issue_date,maturity_date,coupon_rate,frequency,day_count,face_value,stub_discounting",
+                "X,2024-01-15,2029-01-15,0.08,SEMI_ANNUAL,ACT/ACT,1000,LINEAR");
+
+        IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
+                () -> TermSheetCsvLoader.load(p));
+        assertTrue(thrown.getMessage().contains("LINEAR"),
+                "the message should quote the offending value, got: " + thrown.getMessage());
+        assertTrue(thrown.getMessage().contains("sb.csv"),
+                "the message should name the file the bad row came from, got: " + thrown.getMessage());
     }
 }

@@ -3,6 +3,7 @@ package com.yubi.bondengine.domain;
 import com.yubi.bondengine.conventions.BusinessDayConvention;
 import com.yubi.bondengine.conventions.DayCount;
 import com.yubi.bondengine.conventions.Frequency;
+import com.yubi.bondengine.conventions.StubDiscounting;
 
 import java.time.LocalDate;
 import java.util.Objects;
@@ -21,6 +22,11 @@ import java.util.Objects;
  * note and an amortizing issue are the same shape of data rather than three
  * code paths. The convenience constructor that takes a scalar rate builds the
  * single-step, bullet case.
+ *
+ * <p>{@link StubDiscounting} carries the one convention that cannot be
+ * inferred from the dates: whether the fractional first period compounds. It
+ * defaults to COMPOUNDED, so every constructor that predates it is unchanged
+ * in behaviour.
  */
 public record TermSheet(
         String id,
@@ -34,7 +40,8 @@ public record TermSheet(
         LocalDate penultimateCouponDate,
         BusinessDayConvention businessDayConvention,
         boolean endOfMonth,
-        AmortizationSchedule amortization
+        AmortizationSchedule amortization,
+        StubDiscounting stubDiscounting
 ) {
 
     public TermSheet {
@@ -48,6 +55,7 @@ public record TermSheet(
         Objects.requireNonNull(dayCount, "dayCount");
         Objects.requireNonNull(businessDayConvention, "businessDayConvention");
         Objects.requireNonNull(amortization, "amortization");
+        Objects.requireNonNull(stubDiscounting, "stubDiscounting");
 
         if (!maturityDate.isAfter(issueDate)) {
             throw new IllegalArgumentException(
@@ -71,6 +79,11 @@ public record TermSheet(
         if (frequency.isZeroCoupon() && amortization.isAmortizing()) {
             throw new IllegalArgumentException(
                     id + ": a zero-coupon instrument cannot carry an amortization schedule");
+        }
+        if (frequency.isZeroCoupon() && stubDiscounting.isSimple()) {
+            throw new IllegalArgumentException(
+                    id + ": SIMPLE stub discounting needs a coupon period to be a fraction of; "
+                            + "a zero-coupon instrument has none");
         }
         if (firstCouponDate != null) {
             if (!firstCouponDate.isAfter(issueDate)) {
@@ -108,7 +121,24 @@ public record TermSheet(
                      boolean endOfMonth) {
         this(id, issueDate, maturityDate, CouponSchedule.fixed(couponRate), frequency, dayCount,
                 faceValue, firstCouponDate, penultimateCouponDate, businessDayConvention, endOfMonth,
-                AmortizationSchedule.none());
+                AmortizationSchedule.none(), StubDiscounting.COMPOUNDED);
+    }
+
+    public TermSheet(String id,
+                     LocalDate issueDate,
+                     LocalDate maturityDate,
+                     CouponSchedule couponSchedule,
+                     Frequency frequency,
+                     DayCount dayCount,
+                     double faceValue,
+                     LocalDate firstCouponDate,
+                     LocalDate penultimateCouponDate,
+                     BusinessDayConvention businessDayConvention,
+                     boolean endOfMonth,
+                     AmortizationSchedule amortization) {
+        this(id, issueDate, maturityDate, couponSchedule, frequency, dayCount, faceValue,
+                firstCouponDate, penultimateCouponDate, businessDayConvention, endOfMonth,
+                amortization, StubDiscounting.COMPOUNDED);
     }
 
     public double initialCouponRate() {
@@ -125,12 +155,20 @@ public record TermSheet(
 
     public TermSheet withCouponSchedule(CouponSchedule schedule) {
         return new TermSheet(id, issueDate, maturityDate, schedule, frequency, dayCount, faceValue,
-                firstCouponDate, penultimateCouponDate, businessDayConvention, endOfMonth, amortization);
+                firstCouponDate, penultimateCouponDate, businessDayConvention, endOfMonth, amortization,
+                stubDiscounting);
     }
 
     public TermSheet withAmortization(AmortizationSchedule schedule) {
         return new TermSheet(id, issueDate, maturityDate, couponSchedule, frequency, dayCount, faceValue,
-                firstCouponDate, penultimateCouponDate, businessDayConvention, endOfMonth, schedule);
+                firstCouponDate, penultimateCouponDate, businessDayConvention, endOfMonth, schedule,
+                stubDiscounting);
+    }
+
+    public TermSheet withStubDiscounting(StubDiscounting stub) {
+        return new TermSheet(id, issueDate, maturityDate, couponSchedule, frequency, dayCount, faceValue,
+                firstCouponDate, penultimateCouponDate, businessDayConvention, endOfMonth, amortization,
+                stub);
     }
 
     public static TermSheet regular(String id,

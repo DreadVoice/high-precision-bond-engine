@@ -43,6 +43,47 @@ jobs:
       - name: Assert expected outputs exist
         run: test -f out/valuations.json && test -f out/report.html
 
+  make:
+    name: Makefile targets and script modes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          java-version: "21"
+          distribution: temurin
+          cache: maven
+
+      - name: Every target expands
+        run: |
+          set -euo pipefail
+          for target in run test benchmark-data psu-data bench docker-build docker-run verify-timing golden clean help; do
+            echo "--- make -n ${target}"
+            make -n "$target" > /dev/null
+          done
+          make help
+
+      - name: The shipped scripts are executable in the index
+        run: |
+          set -euo pipefail
+          for script in run.sh test.sh; do
+            mode=$(git ls-files -s "$script" | cut -d' ' -f1)
+            if [ "$mode" != "100755" ]; then
+              echo "::error::${script} is committed as ${mode}; a reviewer cloning the repo could not execute it"
+              exit 1
+            fi
+          done
+
+      - name: make test and make run actually work
+        run: |
+          set -euo pipefail
+          make test
+          make run
+          test -f out/valuations.json
+          test -f out/report.html
+
   container:
     name: Container build within budget
     runs-on: ubuntu-latest

@@ -1,5 +1,6 @@
 package com.yubi.bondengine.pricing;
 
+import com.yubi.bondengine.conventions.StubDiscounting;
 import com.yubi.bondengine.domain.CashFlow;
 
 import java.util.List;
@@ -20,6 +21,15 @@ import java.util.function.DoubleUnaryOperator;
  *
  * <p>Fast path first, guaranteed path always available. The solver never
  * returns an unconverged answer: it either meets the tolerance or throws.
+ *
+ * <p>The bracket is searched rather than assumed. An earlier version fixed
+ * the lower bound at {@code -0.9 * m}, which is inside the mathematical
+ * domain but not inside the representable one: a fifty-year monthly bond
+ * discounted at that yield raises a growth factor of 0.1 to the power of
+ * 600, which overflows to infinity, and the solver then refused a price it
+ * could in fact have inverted. The bound now walks out from zero and stops
+ * at the last yield whose present value is still finite, so the bracket
+ * covers everything the arithmetic can actually reach.
  */
 public final class YieldSolver {
 
@@ -33,20 +43,27 @@ public final class YieldSolver {
     }
 
     public static double solve(List<CashFlow> flows, int periodsPerYear, double targetDirtyPV) {
+        return solve(flows, periodsPerYear, targetDirtyPV, StubDiscounting.COMPOUNDED);
+    }
+
+    public static double solve(List<CashFlow> flows, int periodsPerYear, double targetDirtyPV,
+                               StubDiscounting stub) {
         if (!Double.isFinite(targetDirtyPV) || targetDirtyPV <= 0.0) {
             throw new IllegalArgumentException("target dirty price must be positive and finite, got " + targetDirtyPV);
         }
 
-        DoubleUnaryOperator residual = y -> Discounting.presentValue(flows, y, periodsPerYear) - targetDirtyPV;
+        DoubleUnaryOperator residual =
+                y -> Discounting.presentValue(flows, y, periodsPerYear, stub) - targetDirtyPV;
 
-        double newton = tryNewton(flows, periodsPerYear, residual);
+        double newton = tryNewton(flows, periodsPerYear, residual, stub);
         if (!Double.isNaN(newton)) {
             return newton;
         }
         return brent(residual, bracket(residual, periodsPerYear), DEFAULT_TOLERANCE);
     }
 
-    private static double tryNewton(List<CashFlow> flows, int m, DoubleUnaryOperator residual) {
+    private static double tryNewton(List<CashFlow> flows, int m, DoubleUnaryOperator residual,
+                                    StubDiscounting stub) {
 
         double y = 0.05;
         double domainFloor = -m * (1.0 - Discounting.MIN_GROWTH_FACTOR);
@@ -59,7 +76,7 @@ public final class YieldSolver {
             if (Math.abs(f) <= DEFAULT_TOLERANCE) {
                 return y;
             }
-            double df = Discounting.presentValueDerivative(flows, y, m);
+            double df = Discounting.presentValueDerivative(flows, y, m, stub);
             if (!Double.isFinite(df) || df == 0.0) {
                 return Double.NaN;
             }
@@ -77,18 +94,35 @@ public final class YieldSolver {
     }
 
     private static double[] bracket(DoubleUnaryOperator f, int periodsPerYear) {
-        double lo = -0.9 * periodsPerYear;
         double hi = 1.0;
-        double flo = f.applyAsDouble(lo);
-        if (!Double.isFinite(flo)) {
-            throw new ArithmeticException("yield solver: lower bracket is outside the discounting domain");
-        }
-        for (int i = 0; i < 40; i++) {
-            double fhi = f.applyAsDouble(hi);
-            if (Double.isFinite(fhi) && Math.signum(flo) != Math.signum(fhi)) {
-                return new double[]{lo, hi};
-            }
+        double fhi = f.applyAsDouble(hi);
+        for (int i = 0; i < 60 && !(Double.isFinite(fhi) && fhi < 0.0); i++) {
             hi *= 2.0;
+            fhi = f.applyAsDouble(hi);
+        }
+        if (!(Double.isFinite(fhi) && fhi < 0.0)) {
+            throw new ArithmeticException(
+                    "yield solver: could not bracket a root; the target price may be unreachable "
+                            + "for these cash flows");
+        }
+
+        double flo = f.applyAsDouble(0.0);
+        if (Double.isFinite(flo) && flo > 0.0) {
+            return new double[]{0.0, hi};
+        }
+
+        double domainFloor = -periodsPerYear * (1.0 - Discounting.MIN_GROWTH_FACTOR);
+        double span = 0.01;
+        for (int i = 0; i < 60 && -span > domainFloor; i++) {
+            double candidate = -span;
+            double fc = f.applyAsDouble(candidate);
+            if (!Double.isFinite(fc)) {
+                break;
+            }
+            if (fc > 0.0) {
+                return new double[]{candidate, hi};
+            }
+            span *= 2.0;
         }
         throw new ArithmeticException(
                 "yield solver: could not bracket a root; the target price may be unreachable for these cash flows");

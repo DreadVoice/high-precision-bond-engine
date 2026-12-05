@@ -296,13 +296,101 @@ the whole existing suite pass under either: the suite never asked the question.
 It is also why the cross-check above agrees to 5e-9 while both implementations
 share the same gap against Treasury.
 
-**Status: documented, not implemented.** The engine prices to the general market
-convention, which is correct for the Indian G-Sec and corporate instruments this
-challenge supplied. It does not reproduce US Treasury auction prices mid-period,
-and that is now a known limitation rather than an unknown one. Closing it is a
-bounded change, a compounding mode on the discounting path plus these ten
-published prices as test vectors, and the table above is the test data it would
-need.
+### Status: implemented and pinned
+
+The gap is now closed. `StubDiscounting` carries the choice on the term sheet,
+defaulting to `COMPOUNDED`, and `stub_discounting` exposes it as an optional CSV
+column. `SIMPLE` selects the Appendix B form.
+
+The implementation is one line of algebra rather than a second summation loop.
+Because every exponent in coupon-period space is `w + (k - 1)`, the two formulas
+above differ only by a scalar:
+
+```
+dirty_AppB = dirty_compounded * (1 + y/f)^w / (1 + (y/f) * w)
+```
+
+So the simple convention reuses the discounting path that the 59-Treasury
+cross-check already validated, and the compounded path is byte-for-byte the code
+that shipped. `out/valuations.json` still hashes to
+`17048af8850c920d681069a2da9b49ea520211859bc31c22ec781aec2ab2badb`.
+
+`AppendixBTest` is 55 assertions over that factor. The ten published prices above
+are pinned as test vectors and reproduce to better than 1e-5. Three of them are
+also asserted to be missed by more than 1e-4 under the compounded convention, so
+the fix cannot silently regress into a no-op. The analytic first and second
+derivatives of the new price function are cross-validated against central finite
+differences, as the compounded ones already were, because `(1+i)^w / (1 + i*w)`
+is yield-dependent and therefore changes duration and convexity, not just price.
+The two conventions are asserted to agree to zero error on a coupon date.
+
+One consequence worth recording: `(1+i)^w <= 1 + i*w` for `w` in `(0,1)`, so
+Appendix B discounts the stub slightly harder and prices mid-period *below* the
+textbook form. The intuition that simple interest discounts less is wrong, and
+the test asserts the direction rather than only the magnitude.
+
+The vectorised batch path carries the convention too. It had to: `BatchPricerTest`
+asserts the fast path and the per-bond reference agree to 1e-12, and that
+equivalence is the only thing making the throughput claim meaningful. A fast path
+that quietly ignored the convention would have turned that test into a
+tautology. The correction applies once per bond, outside the cash-flow scan, so
+the hot loop is unchanged.
+
+## Out-of-sample stress portfolio
+
+The randomised tests that shipped first drew 400 instruments from a comfortable
+region: day of month 1 to 28, no end-of-month roll, no business day adjustment,
+no explicit stubs, no step-ups, no amortization. They passed, and they would
+have passed on an engine that handled none of those things. Coverage of a code
+path is not coverage of a convention.
+
+`StressPortfolioGenerator` populates the region they avoided. 1248 instruments,
+written out as CSV and committed under `tests/resources/stress/`, so the stress
+set is data a reviewer can point the jar at rather than another code path:
+
+| Dimension | Covered |
+|---|---|
+| Day of month | 1, 5, 15, 28, **29, 30, 31** |
+| End-of-month roll | on and off, including February 29 issues and maturities |
+| Day counts | all six |
+| Frequencies | annual, semi-annual, quarterly, monthly, zero |
+| Business day conventions | all four |
+| Stubs | front, back, both, neither |
+| Coupons | step-up schedules, 2 to 4 steps |
+| Principal | amortizing, 2 to 5 tranches on coupon dates |
+| Stub discounting | both conventions |
+| Tenor | 1 month to 50 years |
+| Coupon rate | 0.1bp to 25%, plus zero-coupon |
+| Yield | -1% to +20%, quoted as yield or as clean price |
+
+Three cases are forced rather than sampled, because uniform sampling
+essentially never produces them and each is a boundary where an off-by-one
+lives: settlement exactly on a coupon date, maturity one day after settlement,
+and February 29 at both ends with the roll on and off.
+
+Nothing in `StressPortfolioTest` knows the right answer. Every assertion is a
+property the price function must satisfy whatever the instrument: the price
+identity, strict monotonicity in yield, analytic duration against a finite
+difference, the vectorised path against the per-bond reference, the price/yield
+round trip, and that the remaining flows repay exactly the outstanding
+principal. Properties are what let 1248 awkward instruments be checked without
+1248 expected values. The data is loaded through the production loaders, so
+ingestion is under test too, and the suite asserts the committed files are
+byte-for-byte what the generator produces, so the data cannot drift away from
+the space it claims to cover.
+
+### What it found
+
+A solver bug, on the first run. `YieldSolver` fell back to Brent with the lower
+bracket fixed at `-0.9 * m`. That is inside the mathematical domain but not
+inside the representable one: a fifty-year monthly bond raises a growth factor
+of 0.1 to the power of 600, which overflows to infinity, and the solver then
+refused a clean price it could in fact have inverted. The bracket now walks out
+from zero and stops at the last yield whose present value is still finite.
+
+This is the kind of defect the comfortable generator could not have produced.
+It needed a long tenor and a monthly frequency and a price quote and a Newton
+step that failed, all at once.
 
 ## JMH throughput benchmarks
 
@@ -541,7 +629,7 @@ JDK. With a Temurin 21 and Maven 3.9.16 installed under `$HOME/.local` in WSL
 | Entry point | Environment | Result |
 |---|---|---|
 | `make run` | WSL2, GNU Make 4.4.1 | prices 7 instruments, golden hash |
-| `make test` | WSL2 | 172 tests pass |
+| `make test` | WSL2 | 235 tests pass |
 | `make clean`, and 10 targets under `make -n` | WSL2 | all parse and run |
 | `./run.sh` | WSL2 | golden hash |
 | `.\run.ps1` | Windows host | prices 7 instruments |
@@ -590,7 +678,7 @@ pointed at an empty directory, which is what a fresh clone sees:
 |---|---|---|
 | `mvn clean package` + price, warm local repository | 2 | 7.9s, 8.0s |
 | `mvn clean package` + price, empty local repository | 2 | **45.9s, 69.1s** |
-| `mvn clean test` (full 172-test suite), empty local repository | 1 | **41.3s** |
+| `mvn clean test` (full test suite, 172 tests at the time), empty local repository | 1 | **41.3s** |
 
 A fresh clone therefore pays roughly 6 to 9 times the warm figure, and the
 resolved local repository is 22MB. The spread between the two cold runs, 46s
@@ -601,7 +689,7 @@ That the cold full test suite (41.3s) came in under the cold package build
 (69.1s) is not a contradiction. Both download the same 22MB, and which one looks
 slower depends only on network conditions at the time, which is the point: at
 this scale the figure measures the network, not the project. Compilation and the
-172 tests together account for a few seconds of either number.
+The tests together account for a few seconds of either number.
 
 Re-verified after the step-up and amortization work: 52s for `docker build
 --no-cache` plus run with base images already pulled, output identical to the

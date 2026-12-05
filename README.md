@@ -44,7 +44,24 @@ and method are in `BENCHMARK.md`.
 The full test suite is a separate command, deliberately:
 
 ```sh
-./test.sh           # or: make test   (172 tests)
+./test.sh           # or: make test   (235 tests)
+```
+
+Part of that suite runs over a generated out-of-sample portfolio of 1248
+instruments, committed as CSV under `tests/resources/stress/`, which
+deliberately covers what hand-written fixtures tend not to: day of month 29 to
+31, February 29 at both ends, every day count and business day convention,
+front and back stubs, step-up coupons, amortizing principal, tenors to fifty
+years and yields through zero. It is plain input data, so the jar can be
+pointed at it directly:
+
+```sh
+java -jar target/bond-engine-1.0.0.jar \
+  --termsheets tests/resources/stress/termsheets.csv \
+  --marketdata tests/resources/stress/marketdata.csv \
+  --coupon-schedule tests/resources/stress/coupon-schedule.csv \
+  --amortization tests/resources/stress/amortization.csv \
+  --valuation-date 2026-06-30 --out out/stress
 ```
 
 ### Why tests are not in the container build
@@ -229,6 +246,16 @@ unknown columns are ignored.
 | `penultimate_coupon_date` | no | back stub |
 | `business_day_convention` | no | default `NONE` |
 | `end_of_month` | no | default `false` |
+| `stub_discounting` | no | `COMPOUNDED` (default) or `SIMPLE` |
+
+`stub_discounting` selects how the fractional first period is discounted.
+`COMPOUNDED` is the textbook form, `(1 + y/m)^-w`, and is what most markets
+quote. `SIMPLE` is the US Treasury auction convention of 31 CFR Part 356
+Appendix B, which gives the stub simple interest, `1 / (1 + w·y/m)`, and
+compounds only whole periods. The two agree exactly on a coupon date and
+differ by a few tenths of a basis point of price in between, which is why
+a par-value check cannot distinguish them. `AppendixBTest` pins the `SIMPLE`
+path against ten prices Treasury itself published at auction.
 
 `marketdata.csv`, with `bond_id`, `quote_type` (`YIELD` or `CLEAN_PRICE`),
 `quote_value`. Yields are decimal fractions; clean prices are per 100 of face.

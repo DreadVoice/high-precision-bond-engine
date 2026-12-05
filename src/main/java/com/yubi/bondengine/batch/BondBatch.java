@@ -1,6 +1,7 @@
 package com.yubi.bondengine.batch;
 
 import com.yubi.bondengine.conventions.HolidayCalendar;
+import com.yubi.bondengine.conventions.StubDiscounting;
 import com.yubi.bondengine.domain.CashFlow;
 import com.yubi.bondengine.domain.TermSheet;
 import com.yubi.bondengine.pricing.CashFlowBuilder;
@@ -22,6 +23,13 @@ import java.util.List;
  * <p>Built once per settlement date, then repriced many times against
  * different yield vectors. Schedule generation and day-count work happen at
  * construction, never in the hot loop.
+ *
+ * <p>Each bond's stub discounting convention is carried alongside, because
+ * the fast path and the per-bond reference path have to price the same
+ * instrument identically or the equivalence test that justifies the fast
+ * path is measuring nothing. The convention applies as a scalar correction
+ * per bond rather than inside the cash-flow scan, so the hot loop is
+ * unchanged.
  */
 public final class BondBatch {
 
@@ -32,9 +40,11 @@ public final class BondBatch {
     private final int[] periodsPerYear;
     private final double[] faceValues;
     private final double[] accruedPer100;
+    private final boolean[] simpleStub;
 
     private BondBatch(String[] ids, double[] amounts, double[] periodsFromSettle, int[] offsets,
-                      int[] periodsPerYear, double[] faceValues, double[] accruedPer100) {
+                      int[] periodsPerYear, double[] faceValues, double[] accruedPer100,
+                      boolean[] simpleStub) {
         this.ids = ids;
         this.amounts = amounts;
         this.periodsFromSettle = periodsFromSettle;
@@ -42,6 +52,7 @@ public final class BondBatch {
         this.periodsPerYear = periodsPerYear;
         this.faceValues = faceValues;
         this.accruedPer100 = accruedPer100;
+        this.simpleStub = simpleStub;
     }
 
     public static BondBatch of(List<TermSheet> termSheets, LocalDate settlement) {
@@ -58,6 +69,7 @@ public final class BondBatch {
         int[] ppy = new int[n];
         double[] faces = new double[n];
         double[] accrued = new double[n];
+        boolean[] simple = new boolean[n];
 
         List<CashFlowBuilder.Flows> built = new java.util.ArrayList<>(n);
         int total = 0;
@@ -69,6 +81,7 @@ public final class BondBatch {
             ppy[i] = f.periodsPerYear();
             faces[i] = ts.faceValue();
             accrued[i] = f.accruedInterest() * 100.0 / ts.faceValue();
+            simple[i] = ts.stubDiscounting() == StubDiscounting.SIMPLE;
             offsets[i] = total;
             total += f.flows().size();
         }
@@ -85,7 +98,7 @@ public final class BondBatch {
             }
         }
 
-        return new BondBatch(ids, amounts, periods, offsets, ppy, faces, accrued);
+        return new BondBatch(ids, amounts, periods, offsets, ppy, faces, accrued, simple);
     }
 
     public int size() {
@@ -109,4 +122,5 @@ public final class BondBatch {
     int[] offsets() { return offsets; }
     int[] periodsPerYear() { return periodsPerYear; }
     double[] faceValues() { return faceValues; }
+    boolean[] simpleStub() { return simpleStub; }
 }

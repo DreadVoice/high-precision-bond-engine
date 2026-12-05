@@ -20,6 +20,11 @@ import java.util.List;
  * to the yield implies a clean price of exactly 100 on a coupon date; price
  * is strictly decreasing in yield; and the price/yield round trip returns
  * the original yield to within 1e-10.
+ *
+ * <p>Each instrument's {@code stubDiscounting} convention is read from its
+ * term sheet and threaded through pricing, inversion and sensitivities
+ * together, so a single instrument is never valued under one convention and
+ * risk-managed under another.
  */
 public final class BondPricer {
 
@@ -35,12 +40,14 @@ public final class BondPricer {
     public static double dirtyPriceFromYield(TermSheet ts, LocalDate settlement, double yield,
                                              HolidayCalendar calendar) {
         CashFlowBuilder.Flows flows = CashFlowBuilder.build(ts, settlement, calendar);
-        return per100(Discounting.presentValue(flows.flows(), yield, flows.periodsPerYear()), ts);
+        return per100(Discounting.presentValue(
+                flows.flows(), yield, flows.periodsPerYear(), ts.stubDiscounting()), ts);
     }
 
     public static double cleanPriceFromYield(TermSheet ts, LocalDate settlement, double yield) {
         CashFlowBuilder.Flows flows = CashFlowBuilder.build(ts, settlement);
-        double dirty = per100(Discounting.presentValue(flows.flows(), yield, flows.periodsPerYear()), ts);
+        double dirty = per100(Discounting.presentValue(
+                flows.flows(), yield, flows.periodsPerYear(), ts.stubDiscounting()), ts);
         return dirty - per100(flows.accruedInterest(), ts);
     }
 
@@ -52,12 +59,14 @@ public final class BondPricer {
         CashFlowBuilder.Flows flows = CashFlowBuilder.build(ts, settlement);
         double accrued100 = per100(flows.accruedInterest(), ts);
         double targetDirtyCurrency = toCurrency(cleanPricePer100 + accrued100, ts);
-        return YieldSolver.solve(flows.flows(), flows.periodsPerYear(), targetDirtyCurrency);
+        return YieldSolver.solve(flows.flows(), flows.periodsPerYear(), targetDirtyCurrency,
+                ts.stubDiscounting());
     }
 
     public static double yieldFromDirtyPrice(TermSheet ts, LocalDate settlement, double dirtyPricePer100) {
         CashFlowBuilder.Flows flows = CashFlowBuilder.build(ts, settlement);
-        return YieldSolver.solve(flows.flows(), flows.periodsPerYear(), toCurrency(dirtyPricePer100, ts));
+        return YieldSolver.solve(flows.flows(), flows.periodsPerYear(), toCurrency(dirtyPricePer100, ts),
+                ts.stubDiscounting());
     }
 
     public static double dirtyPriceFromCurve(TermSheet ts, LocalDate settlement, DiscountCurve curve) {
@@ -80,7 +89,7 @@ public final class BondPricer {
         List<CashFlow> cfs = flows.flows();
         int m = flows.periodsPerYear();
 
-        double dirtyCurrency = Discounting.presentValue(cfs, yield, m);
+        double dirtyCurrency = Discounting.presentValue(cfs, yield, m, ts.stubDiscounting());
         if (!Double.isFinite(dirtyCurrency)) {
             throw new ArithmeticException(ts.id() + ": yield " + yield + " is outside the discounting domain");
         }
@@ -89,7 +98,7 @@ public final class BondPricer {
         double accrued = per100(flows.accruedInterest(), ts);
         double clean = dirty - accrued;
 
-        RiskMeasures.Risk risk = RiskMeasures.compute(cfs, m, yield, dirty);
+        RiskMeasures.Risk risk = RiskMeasures.compute(cfs, m, yield, dirty, ts.stubDiscounting());
 
         PricingResult result = new PricingResult(
                 ts.id(), settlement, clean, accrued, dirty, yield,
