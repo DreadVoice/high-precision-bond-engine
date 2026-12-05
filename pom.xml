@@ -21,6 +21,10 @@
     <plugin.enforcer.version>3.5.0</plugin.enforcer.version>
     <plugin.clean.version>3.4.0</plugin.clean.version>
     <plugin.dependency.version>3.10.0</plugin.dependency.version>
+    <plugin.resources.version>3.4.0</plugin.resources.version>
+    <plugin.install.version>3.1.4</plugin.install.version>
+    <plugin.deploy.version>3.1.4</plugin.deploy.version>
+    <plugin.site.version>3.12.1</plugin.site.version>
   </properties>
 
   <dependencies>
@@ -85,6 +89,30 @@
 
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-resources-plugin</artifactId>
+        <version>${plugin.resources.version}</version>
+      </plugin>
+
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-install-plugin</artifactId>
+        <version>${plugin.install.version}</version>
+      </plugin>
+
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-deploy-plugin</artifactId>
+        <version>${plugin.deploy.version}</version>
+      </plugin>
+
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-site-plugin</artifactId>
+        <version>${plugin.site.version}</version>
+      </plugin>
+
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-enforcer-plugin</artifactId>
         <version>${plugin.enforcer.version}</version>
         <executions>
@@ -95,6 +123,7 @@
               <rules>
                 <requireReleaseDeps/>
                 <banDynamicVersions/>
+                <requirePluginVersions/>
               </rules>
             </configuration>
           </execution>
