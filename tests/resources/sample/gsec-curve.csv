@@ -1,0 +1,14 @@
+# Illustrative INR zero curve for the sample portfolio. NOT market data:
+# these rates are synthetic, chosen only to be plausibly shaped and dated to
+# match the sample valuation date of 2026-06-15. Real CCIL and FRED files load
+# unedited; see tests/resources/benchmark/gsec-curve.csv and ust-curve.csv for
+# published observations.
+date,currency,tenor_years,yield_pct,source
+2026-06-15,INR,1,6.420,SYNTHETIC
+2026-06-15,INR,2,6.650,SYNTHETIC
+2026-06-15,INR,3,6.830,SYNTHETIC
+2026-06-15,INR,5,7.060,SYNTHETIC
+2026-06-15,INR,7,7.190,SYNTHETIC
+2026-06-15,INR,10,7.280,SYNTHETIC
+2026-06-15,INR,15,7.420,SYNTHETIC
+2026-06-15,INR,20,7.480,SYNTHETIC

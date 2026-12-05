@@ -1,6 +1,7 @@
 package com.yubi.bondengine.io;
 
 import com.yubi.bondengine.domain.CashFlow;
+import com.yubi.bondengine.domain.CurveValuation;
 import com.yubi.bondengine.domain.PricingResult;
 import com.yubi.bondengine.elasticity.DemandAnalysis;
 
@@ -48,7 +49,12 @@ public final class JsonResultWriter {
     }
 
     public static void write(Path path, List<PricingResult> results, List<DemandAnalysis> demand) {
-        String json = render(results, demand);
+        write(path, results, demand, List.of());
+    }
+
+    public static void write(Path path, List<PricingResult> results, List<DemandAnalysis> demand,
+                             List<CurveValuation> curve) {
+        String json = render(results, demand, curve);
         try {
             Path parent = path.getParent();
             if (parent != null) {
@@ -65,6 +71,11 @@ public final class JsonResultWriter {
     }
 
     public static String render(List<PricingResult> results, List<DemandAnalysis> demand) {
+        return render(results, demand, List.of());
+    }
+
+    public static String render(List<PricingResult> results, List<DemandAnalysis> demand,
+                                List<CurveValuation> curve) {
         StringBuilder sb = new StringBuilder(1024 * results.size());
         sb.append("{\n  \"valuations\": [\n");
         for (int i = 0; i < results.size(); i++) {
@@ -99,12 +110,17 @@ public final class JsonResultWriter {
             sb.append("      ]\n");
             sb.append("    }").append(i == results.size() - 1 ? "\n" : ",\n");
         }
-        if (demand.isEmpty()) {
+        if (demand.isEmpty() && curve.isEmpty()) {
             sb.append("  ]\n}\n");
             return sb.toString();
         }
 
-        sb.append("  ],\n  \"demand\": [\n");
+        sb.append("  ],\n");
+        if (demand.isEmpty()) {
+            return appendCurve(sb, curve);
+        }
+
+        sb.append("  \"demand\": [\n");
         for (int i = 0; i < demand.size(); i++) {
             DemandAnalysis d = demand.get(i);
             sb.append("    {\n");
@@ -124,6 +140,34 @@ public final class JsonResultWriter {
             field(sb, "revenueDirection", d.revenueDirection());
             sb.setLength(sb.length() - 2);
             sb.append("\n    }").append(i == demand.size() - 1 ? "\n" : ",\n");
+        }
+        if (curve.isEmpty()) {
+            sb.append("  ]\n}\n");
+            return sb.toString();
+        }
+        sb.append("  ],\n");
+        return appendCurve(sb, curve);
+    }
+
+    private static String appendCurve(StringBuilder sb, List<CurveValuation> curve) {
+        sb.append("  \"curve\": [\n");
+        for (int i = 0; i < curve.size(); i++) {
+            CurveValuation c = curve.get(i);
+            sb.append("    {\n");
+            field(sb, "bondId", c.bondId());
+            field(sb, "currency", c.currency());
+            field(sb, "curveAsOf", c.curveAsOf().toString());
+            number(sb, "curveCleanPrice", c.curveCleanPrice());
+            number(sb, "curveDirtyPrice", c.curveDirtyPrice());
+            number(sb, "curveImpliedYield", c.curveImpliedYield());
+            number(sb, "quotedCleanPrice", c.quotedCleanPrice());
+            number(sb, "quotedDirtyPrice", c.quotedDirtyPrice());
+            number(sb, "quotedYield", c.quotedYield());
+            number(sb, "basisPer100", c.basisPer100());
+            number(sb, "spreadBasisPoints", c.spreadBasisPoints());
+            flag(sb, "quotedCheapToCurve", c.quotedCheapToCurve());
+            sb.setLength(sb.length() - 2);
+            sb.append("\n    }").append(i == curve.size() - 1 ? "\n" : ",\n");
         }
         sb.append("  ]\n}\n");
         return sb.toString();

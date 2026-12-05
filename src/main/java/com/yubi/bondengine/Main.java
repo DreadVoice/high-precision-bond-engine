@@ -2,12 +2,14 @@ package com.yubi.bondengine;
 
 import com.yubi.bondengine.batch.BatchPricer;
 import com.yubi.bondengine.batch.BondBatch;
+import com.yubi.bondengine.domain.CurveValuation;
 import com.yubi.bondengine.domain.PricingResult;
 import com.yubi.bondengine.domain.TermSheet;
 import com.yubi.bondengine.elasticity.DemandAnalysis;
 import com.yubi.bondengine.elasticity.DemandSpec;
 import com.yubi.bondengine.io.AmortizationCsvLoader;
 import com.yubi.bondengine.io.CouponScheduleCsvLoader;
+import com.yubi.bondengine.io.CurveCsvLoader;
 import com.yubi.bondengine.io.ElasticityCsvLoader;
 import com.yubi.bondengine.io.HtmlReportWriter;
 import com.yubi.bondengine.io.JsonResultWriter;
@@ -19,11 +21,13 @@ import com.yubi.bondengine.pricing.BondPricer;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.stream.IntStream;
 
 /**
  * Command-line entry point.
@@ -32,6 +36,17 @@ import java.util.Map;
  * system clock, because a valuation that silently depends on when it was run
  * cannot be reproduced during an audit, and reproducibility is the engine's
  * headline invariant.
+ *
+ * <p>{@code --parallel} prices instruments concurrently. It is opt-in and off
+ * by default, and the thing to understand about it is that it is not a
+ * trade of determinism for speed. Instruments are independent and each result
+ * lands in its own slot of a preallocated array, so output order and every
+ * digit of every figure are unchanged: the golden hash over
+ * {@code valuations.json} is identical either way, which is the check worth
+ * running rather than taking this paragraph on trust. What stays serial is the
+ * reduction inside a single bond, where floating-point addition is not
+ * associative and splitting the sum genuinely would make the answer depend on
+ * the scheduler.
  */
 public final class Main {
 
@@ -65,6 +80,7 @@ public final class Main {
         Path marketDataPath = Path.of(require(opts, "marketdata"));
         LocalDate valuationDate = parseDate(require(opts, "valuation-date"));
         Path outDir = Path.of(opts.getOrDefault("out", "out"));
+        boolean parallel = opts.containsKey("parallel");
 
         List<TermSheet> termSheets = TermSheetCsvLoader.load(termSheetPath);
         if (opts.containsKey("coupon-schedule")) {
@@ -76,41 +92,57 @@ public final class Main {
         Map<String, MarketQuote> quotes = MarketDataCsvLoader.load(marketDataPath);
 
         System.out.printf(Locale.ROOT,
-                "Yubi Bond Pricing Engine%n  valuation date : %s%n  instruments    : %d%n  quotes         : %d%n%n",
-                valuationDate, termSheets.size(), quotes.size());
-
-        List<PricingResult> results = new ArrayList<>(termSheets.size());
-        List<TermSheet> priced = new ArrayList<>(termSheets.size());
+                "Yubi Bond Pricing Engine%n  valuation date : %s%n  instruments    : %d%n"
+                        + "  quotes         : %d%n  mode           : %s%n%n",
+                valuationDate, termSheets.size(), quotes.size(),
+                parallel ? "parallel across instruments" : "serial");
 
         for (TermSheet ts : termSheets) {
-            MarketQuote quote = quotes.get(ts.id());
-            if (quote == null) {
+            if (!quotes.containsKey(ts.id())) {
                 throw new IllegalArgumentException("no market quote for instrument '" + ts.id() + "'");
             }
-            PricingResult result = switch (quote.type()) {
-                case YIELD -> BondPricer.priceFromYield(ts, valuationDate, quote.value());
-                case CLEAN_PRICE -> BondPricer.priceFromCleanPrice(ts, valuationDate, quote.value());
-            };
-            results.add(result);
-            priced.add(ts);
         }
 
+        final List<TermSheet> priced = List.copyOf(termSheets);
+        final PricingResult[] slots = new PricingResult[priced.size()];
+        if (parallel) {
+            IntStream.range(0, priced.size()).parallel()
+                    .forEach(i -> slots[i] = price(priced.get(i), quotes, valuationDate));
+        } else {
+            for (int i = 0; i < priced.size(); i++) {
+                slots[i] = price(priced.get(i), quotes, valuationDate);
+            }
+        }
+        List<PricingResult> results = List.of(slots);
+
         List<DemandAnalysis> demand = analyseDemand(opts, priced, results);
+        List<CurveValuation> curve = analyseCurve(opts, priced, results, valuationDate);
 
         printTable(results);
         if (!demand.isEmpty()) {
             printDemandTable(demand);
         }
+        if (!curve.isEmpty()) {
+            printCurveTable(curve);
+        }
         verifyInvariants(priced, results, valuationDate);
-        reportThroughput(priced, valuationDate, results);
+        reportThroughput(priced, valuationDate, results, parallel);
 
         Path jsonPath = outDir.resolve("valuations.json");
         Path htmlPath = outDir.resolve("report.html");
-        JsonResultWriter.write(jsonPath, results, demand);
-        HtmlReportWriter.write(htmlPath, valuationDate, priced, results, demand);
+        JsonResultWriter.write(jsonPath, results, demand, curve);
+        HtmlReportWriter.write(htmlPath, valuationDate, priced, results, demand, curve);
 
         System.out.printf(Locale.ROOT, "%nwrote %s%nwrote %s%n", jsonPath, htmlPath);
         return EXIT_OK;
+    }
+
+    private static PricingResult price(TermSheet ts, Map<String, MarketQuote> quotes, LocalDate valuationDate) {
+        MarketQuote quote = quotes.get(ts.id());
+        return switch (quote.type()) {
+            case YIELD -> BondPricer.priceFromYield(ts, valuationDate, quote.value());
+            case CLEAN_PRICE -> BondPricer.priceFromCleanPrice(ts, valuationDate, quote.value());
+        };
     }
 
     private static List<DemandAnalysis> analyseDemand(Map<String, String> opts,
@@ -134,6 +166,78 @@ public final class Main {
             }
         }
         return List.copyOf(out);
+    }
+
+    private static List<CurveValuation> analyseCurve(Map<String, String> opts,
+                                                     List<TermSheet> priced,
+                                                     List<PricingResult> results,
+                                                     LocalDate valuationDate) {
+        if (!opts.containsKey("curve")) {
+            return List.of();
+        }
+        Path path = Path.of(opts.get("curve"));
+        Map<String, CurveCsvLoader.MarketCurve> curves = CurveCsvLoader.load(path);
+        CurveCsvLoader.MarketCurve selected = selectCurve(curves, opts.get("curve-currency"), path);
+        warnOnStaleCurve(selected, valuationDate);
+
+        List<CurveValuation> out = new ArrayList<>(results.size());
+        for (int i = 0; i < results.size(); i++) {
+            TermSheet ts = priced.get(i);
+            PricingResult quoted = results.get(i);
+            double curveDirty = BondPricer.dirtyPriceFromCurve(ts, valuationDate, selected.curve());
+            double impliedYield = BondPricer.yieldFromDirtyPrice(ts, valuationDate, curveDirty);
+            out.add(CurveValuation.of(selected.currency(), selected.asOf(), quoted, curveDirty, impliedYield));
+        }
+        return List.copyOf(out);
+    }
+
+    private static void warnOnStaleCurve(CurveCsvLoader.MarketCurve curve, LocalDate valuationDate) {
+        long days = Math.abs(ChronoUnit.DAYS.between(curve.asOf(), valuationDate));
+        if (days <= CurveCsvLoader.MAX_OBSERVATION_SPREAD_DAYS) {
+            return;
+        }
+        System.err.printf(Locale.ROOT,
+                "warning: the %s curve is as of %s but the valuation date is %s, %d days apart. "
+                        + "Curve-discounted prices below are what those flows were worth on the curve "
+                        + "date, not on the valuation date. The gap is recorded as curveAsOf in "
+                        + "valuations.json.%n",
+                curve.currency(), curve.asOf(), valuationDate, days);
+    }
+
+    private static CurveCsvLoader.MarketCurve selectCurve(Map<String, CurveCsvLoader.MarketCurve> curves,
+                                                          String requested, Path path) {
+        if (requested != null && !requested.isBlank()) {
+            String key = requested.trim().toUpperCase(Locale.ROOT);
+            CurveCsvLoader.MarketCurve found = curves.get(key);
+            if (found == null) {
+                throw new IllegalArgumentException(path + ": no curve for currency '" + key
+                        + "'; the file carries " + curves.keySet());
+            }
+            return found;
+        }
+        if (curves.size() == 1) {
+            return curves.values().iterator().next();
+        }
+        throw new IllegalArgumentException(path + ": the file carries " + curves.size()
+                + " currencies " + curves.keySet()
+                + " and term sheets do not name one, so select the curve with --curve-currency");
+    }
+
+    private static void printCurveTable(List<CurveValuation> curve) {
+        CurveValuation first = curve.get(0);
+        System.out.printf(Locale.ROOT,
+                "%ncurve-discounted valuation against quotes (%s curve as of %s)%n",
+                first.currency(), first.curveAsOf());
+        System.out.printf(Locale.ROOT, "%-14s %12s %12s %10s %10s %12s %10s%n",
+                "INSTRUMENT", "CURVE CLEAN", "QUOTED CLEAN", "BASIS", "CURVE YTM", "QUOTED YTM", "SPREAD BP");
+        System.out.println("-".repeat(88));
+        for (CurveValuation c : curve) {
+            System.out.printf(Locale.ROOT, "%-14s %12.6f %12.6f %10.6f %10.4f %12.4f %10.2f%n",
+                    truncate(c.bondId(), 14), c.curveCleanPrice(), c.quotedCleanPrice(), c.basisPer100(),
+                    c.curveImpliedYield() * 100.0, c.quotedYield() * 100.0, c.spreadBasisPoints());
+        }
+        System.out.println("A positive spread means the instrument is quoted cheap to the curve. "
+                + "Each flow is discounted at its own tenor, so this is not a parallel shift.");
     }
 
     private static void printDemandTable(List<DemandAnalysis> demand) {
@@ -189,7 +293,8 @@ public final class Main {
                 checked);
     }
 
-    private static void reportThroughput(List<TermSheet> sheets, LocalDate valuation, List<PricingResult> results) {
+    private static void reportThroughput(List<TermSheet> sheets, LocalDate valuation,
+                                         List<PricingResult> results, boolean parallel) {
         BondBatch batch = BondBatch.of(sheets, valuation);
         double[] yields = new double[results.size()];
         for (int i = 0; i < results.size(); i++) {
@@ -211,6 +316,10 @@ public final class Main {
 
         long valuations = (long) measured * batch.size();
         double perValuation = elapsed / (double) valuations;
+
+        if (parallel) {
+            reportParallelThroughput(batch, yields, warmup, measured, valuations, elapsed);
+        }
         System.out.printf(Locale.ROOT,
                 "batch repricing (indicative, see benchmarks/ for JMH figures):%n"
                         + "  %d bonds x %d cash flows, %,d valuations in %.3f s%n"
@@ -224,6 +333,37 @@ public final class Main {
         }
     }
 
+    private static void reportParallelThroughput(BondBatch batch, double[] yields, int warmup,
+                                                 int measured, long valuations, long serialElapsed) {
+        double[] serial = BatchPricer.priceVectorised(batch, yields);
+        double[] concurrent = BatchPricer.priceParallel(batch, yields);
+        for (int i = 0; i < serial.length; i++) {
+            if (Double.doubleToLongBits(serial[i]) != Double.doubleToLongBits(concurrent[i])) {
+                throw new AssertionError(batch.id(i) + ": parallel repricing is not bit-identical to serial, "
+                        + concurrent[i] + " against " + serial[i]);
+            }
+        }
+
+        double sink = 0.0;
+        for (int i = 0; i < warmup; i++) {
+            sink += BatchPricer.priceParallel(batch, yields)[0];
+        }
+        long start = System.nanoTime();
+        for (int i = 0; i < measured; i++) {
+            sink += BatchPricer.priceParallel(batch, yields)[0];
+        }
+        long elapsed = System.nanoTime() - start;
+        if (sink == Double.MIN_VALUE) {
+            System.out.println("sink " + sink);
+        }
+
+        System.out.printf(Locale.ROOT,
+                "  parallel across %d cores: %,.0f valuations/sec, %.2fx serial, "
+                        + "bit-identical on all %d instruments%n",
+                Runtime.getRuntime().availableProcessors(),
+                valuations / (elapsed / 1e9), serialElapsed / (double) elapsed, batch.size());
+    }
+
     private static Map<String, String> parseArgs(String[] args) {
         Map<String, String> opts = new LinkedHashMap<>();
         for (int i = 0; i < args.length; i++) {
@@ -232,8 +372,8 @@ public final class Main {
                 throw new IllegalArgumentException("unexpected argument '" + a + "'; options start with --");
             }
             String key = a.substring(2);
-            if (key.equals("help")) {
-                opts.put("help", "true");
+            if (key.equals("help") || key.equals("parallel")) {
+                opts.put(key, "true");
                 continue;
             }
             if (i + 1 >= args.length) {
@@ -272,7 +412,7 @@ public final class Main {
                   java -jar bond-engine.jar --termsheets <csv> --marketdata <csv> \\
                                             --valuation-date <YYYY-MM-DD> [--out <dir>] \\
                                             [--coupon-schedule <csv>] [--amortization <csv>] \\
-                                            [--elasticity <csv>]
+                                            [--elasticity <csv>] [--curve <csv>] [--parallel]
 
                 Options:
                   --termsheets      <path>  CSV of instrument term sheets (required)
@@ -281,12 +421,26 @@ public final class Main {
                   --coupon-schedule <path>  CSV of step-up coupon steps (optional)
                   --amortization    <path>  CSV of principal repayment tranches (optional)
                   --elasticity      <path>  CSV of placement demand per instrument (optional)
+                  --curve           <path>  CSV zero curve; values every instrument off the term
+                                            structure as well as off its quote, and reports the
+                                            basis and the yield spread between the two
+                  --curve-currency  <ccy>   Which curve to use when the file carries several
                   --out             <dir>   Output directory, default 'out'
+                  --parallel                Price instruments concurrently. Output is unchanged,
+                                            bit for bit: instruments are independent and each
+                                            result lands in its own slot. Reductions within a
+                                            single bond stay serial, since float addition is not
+                                            associative. Verify with the golden hash.
                   --help                    Print this message
 
                 Outputs:
                   <out>/valuations.json     Full valuations, cash-flow schedules and demand analysis
                   <out>/report.html         Self-contained report with price/yield charts
+
+                Notes:
+                  Sections appear in valuations.json only when their input was supplied, so a
+                  run without --elasticity or --curve produces byte-identical output to before
+                  those options existed.
                 """);
     }
 }

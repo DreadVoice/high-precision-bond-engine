@@ -392,6 +392,72 @@ This is the kind of defect the comfortable generator could not have produced.
 It needed a long tenor and a monthly frequency and a price quote and a Newton
 step that failed, all at once.
 
+## Parallelism across instruments
+
+Opt-in with `--parallel`, off by default. The measurement that matters is not
+the speedup, it is that there is no cost to pay for it: the SHA-256 of
+`out/valuations.json` is
+
+```
+17048af8850c920d681069a2da9b49ea520211859bc31c22ec781aec2ab2badb
+```
+
+with and without the flag, on the same sample portfolio. Instruments are
+independent, each result is written to its own slot of a preallocated array,
+and the reduction inside a single bond is never split, so there is nothing for
+thread scheduling to perturb. Reductions stay serial permanently, because
+floating-point addition is not associative and splitting a sum genuinely would
+make the last bits depend on the scheduler.
+
+Measured on the i5-12500H, 16 logical cores, repricing the whole book 100,000
+times:
+
+| Portfolio | Serial | Parallel | Speedup |
+|---|---|---|---|
+| 7 instruments, 55 flows | 1,649,123 val/s | 865,312 val/s | **0.05x** |
+| 1248 instruments, 138,984 flows | 711,644 val/s | 5,536,821 val/s | **7.78x** |
+
+The small portfolio is twenty times slower parallel. That is not a defect to
+be tuned away: a fork-join barrier per repricing costs more than pricing seven
+bonds, and no amount of tuning makes coordination cheaper than the work it
+coordinates. The crossover is a property of the portfolio, so the caller
+chooses and the serial path stays the default.
+
+On 1248 instruments the speedup is 7.78x on 16 logical cores, which is 8 real
+cores: 4 P-cores with SMT plus 8 E-cores. Against the physical core count that
+is close to linear, and the shortfall against 16 is the same hybrid-topology
+story as the single-threaded figures below. Bit-identity is re-asserted at
+runtime whenever the flag is used, over every instrument, comparing raw bit
+patterns rather than a tolerance.
+
+### A measurement that reversed a refactor
+
+The per-bond body is duplicated between the serial and parallel methods. It
+was written the obvious way first, extracted into one shared private method
+taking the hoisted arrays as parameters, so that bit-identity would be
+structural rather than asserted.
+
+That cost 2.3x on the serial path, which is the hot path every published
+throughput figure here was measured on. Measured unpinned at 173.0s against
+75.7s before the change, on the 1248-instrument book.
+
+The interesting part is that the first reading was wrong. A 2.3x regression
+from extracting a method whose call is amortised over 111 cash flows is not
+plausible, and 2.3x is suspiciously close to the 2.23x P-core/E-core gap
+documented below. Pinning to P-cores gave 87.2s, against 173.0s unpinned on the
+identical binary: a 1.98x artefact of core placement, not of the refactor. The
+same trap that invalidated the first JMH figures had been walked into again,
+with the same magnitude.
+
+So the extraction may have cost nothing at all. It was reverted anyway, and the
+serial loop restored byte-for-byte to the code every published figure was
+measured on, because the residual after pinning was 15% and distinguishing a
+real 15% from run-to-run variance would have cost more measurement than the
+twenty duplicated lines are worth. `git diff` on that file reports 73
+insertions and 0 deletions, which is the machine-checkable form of "nothing
+measured was disturbed". The bit-identity test is what keeps the two copies
+honest.
+
 ## JMH throughput benchmarks
 
 Measured on JDK 26 (build 26+35-2893), Windows 11, Intel i5-12500H, each fork
@@ -629,7 +695,7 @@ JDK. With a Temurin 21 and Maven 3.9.16 installed under `$HOME/.local` in WSL
 | Entry point | Environment | Result |
 |---|---|---|
 | `make run` | WSL2, GNU Make 4.4.1 | prices 7 instruments, golden hash |
-| `make test` | WSL2 | 235 tests pass |
+| `make test` | WSL2 | 242 tests pass |
 | `make clean`, and 10 targets under `make -n` | WSL2 | all parse and run |
 | `./run.sh` | WSL2 | golden hash |
 | `.\run.ps1` | Windows host | prices 7 instruments |

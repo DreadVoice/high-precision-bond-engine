@@ -179,6 +179,45 @@ class StressPortfolioTest {
     }
 
     @Test
+    @DisplayName("the parallel batch path is bit-for-bit identical to the serial one")
+    void parallelIsBitIdenticalToSerial() {
+        double[] yieldVector = new double[portfolio.size()];
+        for (int i = 0; i < yieldVector.length; i++) {
+            yieldVector[i] = yields.get(i);
+        }
+
+        BondBatch batch = BondBatch.of(portfolio, SETTLEMENT);
+        double[] serial = BatchPricer.priceVectorised(batch, yieldVector);
+
+        for (int repeat = 0; repeat < 8; repeat++) {
+            double[] parallel = BatchPricer.priceParallel(batch, yieldVector);
+            for (int i = 0; i < serial.length; i++) {
+                assertEquals(Double.doubleToLongBits(serial[i]), Double.doubleToLongBits(parallel[i]),
+                        portfolio.get(i).id() + ": parallel pricing must be bit-identical to serial, "
+                                + "not merely close; got " + parallel[i] + " against " + serial[i]);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("parallel valuation of the whole portfolio reproduces the serial results exactly")
+    void parallelValuationReproducesSerialResults() {
+        List<PricingResult> serial = new ArrayList<>(portfolio.size());
+        for (int i = 0; i < portfolio.size(); i++) {
+            serial.add(BondPricer.priceFromYield(portfolio.get(i), SETTLEMENT, yields.get(i)));
+        }
+
+        PricingResult[] parallel = new PricingResult[portfolio.size()];
+        java.util.stream.IntStream.range(0, portfolio.size()).parallel().forEach(i ->
+                parallel[i] = BondPricer.priceFromYield(portfolio.get(i), SETTLEMENT, yields.get(i)));
+
+        for (int i = 0; i < serial.size(); i++) {
+            assertEquals(serial.get(i), parallel[i],
+                    portfolio.get(i).id() + ": pricing across threads must give the identical record");
+        }
+    }
+
+    @Test
     @DisplayName("cash flows are ordered, positive and end at redemption on every instrument")
     void cashFlowsAreWellFormed() {
         for (int i = 0; i < portfolio.size(); i++) {

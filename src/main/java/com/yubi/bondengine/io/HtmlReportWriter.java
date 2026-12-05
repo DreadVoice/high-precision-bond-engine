@@ -1,5 +1,6 @@
 package com.yubi.bondengine.io;
 
+import com.yubi.bondengine.domain.CurveValuation;
 import com.yubi.bondengine.domain.PricingResult;
 import com.yubi.bondengine.domain.TermSheet;
 import com.yubi.bondengine.elasticity.DemandAnalysis;
@@ -32,6 +33,12 @@ import java.util.Locale;
  * data, and is omitted entirely when none was supplied. An earlier version
  * drew one hardcoded curve for every portfolio, which looked like analysis
  * and was decoration: the same picture appeared whatever was priced.
+ *
+ * <p>Charts are capped per section, because an SVG per instrument over a
+ * thousand-instrument portfolio is tens of megabytes of inline markup. The
+ * cap is stated in the report whenever it truncates, since a table of seven
+ * instruments above six charts otherwise reads as a defect rather than a
+ * decision. Tabular output is never truncated, and JSON output never is.
  */
 public final class HtmlReportWriter {
 
@@ -56,7 +63,13 @@ public final class HtmlReportWriter {
 
     public static void write(Path path, LocalDate valuationDate, List<TermSheet> sheets,
                              List<PricingResult> results, List<DemandAnalysis> demand) {
-        String html = render(valuationDate, sheets, results, demand);
+        write(path, valuationDate, sheets, results, demand, List.of());
+    }
+
+    public static void write(Path path, LocalDate valuationDate, List<TermSheet> sheets,
+                             List<PricingResult> results, List<DemandAnalysis> demand,
+                             List<CurveValuation> curve) {
+        String html = render(valuationDate, sheets, results, demand, curve);
         try {
             Path parent = path.getParent();
             if (parent != null) {
@@ -74,6 +87,11 @@ public final class HtmlReportWriter {
 
     static String render(LocalDate valuationDate, List<TermSheet> sheets, List<PricingResult> results,
                          List<DemandAnalysis> demand) {
+        return render(valuationDate, sheets, results, demand, List.of());
+    }
+
+    static String render(LocalDate valuationDate, List<TermSheet> sheets, List<PricingResult> results,
+                         List<DemandAnalysis> demand, List<CurveValuation> curve) {
         StringBuilder body = new StringBuilder(8192);
 
         body.append("<table><thead><tr>")
@@ -99,6 +117,7 @@ public final class HtmlReportWriter {
                 + "DV01 is the price change per basis point, per 100 of face.</p>");
 
         int charted = Math.min(MAX_CHARTED_BONDS, results.size());
+        body.append(chartCapNote(charted, results.size(), "price/yield chart"));
         for (int i = 0; i < charted; i++) {
             PricingResult r = results.get(i);
             TermSheet ts = sheets.stream()
@@ -111,6 +130,9 @@ public final class HtmlReportWriter {
             body.append(priceYieldChart(ts, valuationDate, r));
         }
 
+        if (!curve.isEmpty()) {
+            body.append(curveSection(curve));
+        }
         if (!demand.isEmpty()) {
             body.append(demandSection(demand));
         }
@@ -277,10 +299,48 @@ public final class HtmlReportWriter {
                 + "revenue-maximising price exists and none is reported.</p>");
 
         int charted = Math.min(MAX_CHARTED_BONDS, demand.size());
+        out.append(chartCapNote(charted, demand.size(), "revenue chart"));
         for (int i = 0; i < charted; i++) {
             out.append(revenueChart(demand.get(i)));
         }
         return out.toString();
+    }
+
+    private static String curveSection(List<CurveValuation> curve) {
+        CurveValuation first = curve.get(0);
+        StringBuilder out = new StringBuilder(1024);
+        out.append("<h2>Curve-discounted valuation</h2>");
+        out.append("<p class=\"note\">Every flow discounted at the zero rate for its own tenor, ")
+                .append(esc(first.currency())).append(" curve as of ").append(first.curveAsOf())
+                .append(", set against the single-yield price implied by each quote. A positive ")
+                .append("spread means the instrument is quoted cheap to the curve.</p>");
+        out.append("<table><thead><tr>")
+                .append("<th>Instrument</th><th>Curve clean</th><th>Quoted clean</th><th>Basis</th>")
+                .append("<th>Curve YTM</th><th>Quoted YTM</th><th>Spread (bp)</th>")
+                .append("</tr></thead><tbody>");
+        for (CurveValuation c : curve) {
+            out.append("<tr>")
+                    .append("<td class=\"id\">").append(esc(c.bondId())).append("</td>")
+                    .append(cell(c.curveCleanPrice(), 6))
+                    .append(cell(c.quotedCleanPrice(), 6))
+                    .append(cell(c.basisPer100(), 6))
+                    .append(cell(c.curveImpliedYield() * 100.0, 4))
+                    .append(cell(c.quotedYield() * 100.0, 4))
+                    .append(cell(c.spreadBasisPoints(), 2))
+                    .append("</tr>");
+        }
+        out.append("</tbody></table>");
+        return out.toString();
+    }
+
+    private static String chartCapNote(int charted, int total, String what) {
+        if (charted >= total) {
+            return "";
+        }
+        return "<p class=\"note\">Charts are capped at " + MAX_CHARTED_BONDS + " per section to keep "
+                + "this file self-contained and small: showing the first " + charted + " of " + total
+                + " instruments as a " + what + ". Every instrument above appears in the table, and "
+                + "all " + total + " are in <code>valuations.json</code> in full.</p>";
     }
 
     private static String revenueChart(DemandAnalysis analysis) {

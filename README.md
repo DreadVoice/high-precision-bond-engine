@@ -44,7 +44,7 @@ and method are in `BENCHMARK.md`.
 The full test suite is a separate command, deliberately:
 
 ```sh
-./test.sh           # or: make test   (235 tests)
+./test.sh           # or: make test   (242 tests)
 ```
 
 Part of that suite runs over a generated out-of-sample portfolio of 1248
@@ -162,6 +162,10 @@ producing a quietly wrong report.
 | Analytic duration matches a central finite difference | `RiskMeasuresTest` |
 | DV01 and convexity jointly reproduce an actual 1bp reprice to second order | `dv01AndConvexityReproduceOneBasisPointMove` |
 | Vectorised batch path matches the per-bond reference to 1e-12 | `BatchPricerTest` (250 randomised bonds) |
+| Parallel repricing is **bit-identical** to serial, not merely close | `parallelIsBitIdenticalToSerial` (1248 instruments, raw bit patterns) |
+| Pricing across threads yields the identical result record | `parallelValuationReproducesSerialResults` |
+| A flat curve prices identically to its own implied single yield | `flatCurveCollapsesToASingleYield` |
+| Optional output sections never perturb the default document | `CurveValuationOutputTest.defaultJsonIsUnchanged` |
 | Discount factors strictly decreasing, so forward rates stay positive | `ZeroCurveTest`, `CurveCsvLoaderTest` |
 | Par generalises to amortizing debt: paying the discount rate on the outstanding balance prices to exactly 100 | `StepUpAmortizingTest.parHoldsForAmortizingBond` |
 | A single-step fixed schedule reproduces the scalar-rate path **bit for bit** | `fixedScheduleReproducesScalarPath` |
@@ -193,9 +197,32 @@ always an explicit argument; no float reduction is parallelised, because
 floating-point addition is not associative; every map on an output path is
 insertion-ordered; every number is formatted with `Locale.ROOT`.
 
-**`double` throughout, `BigDecimal` only at the boundary.** Tolerance is declared
-(1e-10 on round-trip parity) and asserted. `BigDecimal` in the core would cost
-the vectorised path and buy nothing demonstrable.
+**`double` throughout, `BigDecimal` only at the boundary.** The name of the
+problem is high precision, so this choice needs evidence rather than a
+preference, and the evidence is external to this repository.
+
+An agent denied access to this codebase, working only from public sources and
+an output schema, wrote an independent Python pricer and ran it over 59 real
+Treasuries from TreasuryDirect. Agreement on all eight metrics was within
+**5e-9**, which is the rounding floor of the 8-decimal output format rather
+than a measured disagreement. Separately, the engine reproduces **ten US
+Treasury auction prices** from the yields Treasury published at those same
+auctions, to better than **1e-6 per 100** (`AppendixBTest`, and the table in
+`BENCHMARK.md`).
+
+Neither number came from this code. Both are three to four orders of magnitude
+finer than the smallest economically meaningful quantity in the problem, which
+is 1e-6 per 100 of face, or one hundredth of a rupee on a crore. `double`
+carries 15 to 17 significant decimal digits and the deepest accumulation here
+is a few hundred terms, so the error budget was never close to binding.
+
+What `BigDecimal` would cost is concrete: boxed arithmetic on every cash flow,
+which forfeits the struct-of-arrays scan and the 8.39x margin over the
+per-bond reference path. What it would buy is decimal-exact intermediate
+rounding, which no invariant in this engine requires, because rounding happens
+once at the presentation boundary. Tolerances are declared (1e-10 on round-trip
+parity, 1e-12 on the price identity) and asserted rather than hoped for, and
+the determinism claim is enforced by a golden SHA-256 over the whole output.
 
 **Stubs are flagged structurally, not inferred.** Odd periods pay a prorated
 coupon. Detecting them by comparing period lengths is unreliable under
@@ -269,8 +296,13 @@ portfolio fails the load: the comfortable failure mode is to ignore the orphan r
 step-up note as a plain bond with nothing in the output to say so.
 
 ```sh
-java -jar target/bond-engine-1.0.0.jar   --termsheets <csv> --marketdata <csv> --valuation-date <YYYY-MM-DD>   [--coupon-schedule <csv>] [--amortization <csv>] [--elasticity <csv>]   [--out <dir>]
+java -jar target/bond-engine-1.0.0.jar   --termsheets <csv> --marketdata <csv> --valuation-date <YYYY-MM-DD>   [--coupon-schedule <csv>] [--amortization <csv>] [--elasticity <csv>]   [--curve <csv>] [--curve-currency <ccy>] [--parallel] [--out <dir>]
 ```
+
+Every optional section of the output appears only when its input was supplied,
+so a run without `--elasticity` or `--curve` produces byte-identical output to
+one from before those options existed. `CurveValuationOutputTest` asserts that
+directly rather than leaving it to the golden hash to notice.
 
 | File | Columns | Notes |
 |---|---|---|
@@ -288,6 +320,79 @@ are what say so. Extra vendor columns such as `source` or `fred_series` are
 ignored, so CCIL and FRED files load unedited. Observations more than a week
 apart are refused, because averaging those into one term structure produces a
 curve that never existed.
+
+---
+
+## Curve-discounted valuation
+
+A quoted yield discounts every flow at one rate. That is the market's quoting
+convention, not a claim about the term structure. `--curve` discounts each flow
+at the zero rate for its own tenor instead, and reports the disagreement:
+
+```sh
+java -jar target/bond-engine-1.0.0.jar \
+  --termsheets tests/resources/sample/termsheets.csv \
+  --marketdata tests/resources/sample/marketdata.csv \
+  --curve tests/resources/sample/gsec-curve.csv \
+  --valuation-date 2026-06-15
+```
+
+The difference is reported two ways, because two readers want it differently.
+`basisPer100` is the price gap. `spreadBasisPoints` is the same gap expressed
+as the parallel yield shift that would close it, obtained by inverting the
+curve price back through the single-yield formula; positive means quoted cheap
+to the curve. On the sample portfolio the 9.4% corporate prices about 349bp
+cheap to the sovereign curve while the G-Secs sit within a few tens of basis
+points, which is the shape a credit spread should have and is the sanity check
+worth making on any curve output.
+
+Interpolation is log-linear in discount-factor space rather than linear in
+rates, which keeps implied forwards piecewise constant and discount factors
+monotone. Linear interpolation on rates can produce negative forwards between
+pillars, an arbitrage the engine should not be able to express. Outside the
+pillar range the curve extrapolates flat in rate, inventing no curvature it
+was not given.
+
+Two limitations stated plainly. The engine has no per-instrument currency, so
+one curve applies to the whole portfolio; when a curve file carries several
+currencies the run fails and asks for `--curve-currency` rather than guessing.
+And if the curve's as-of date is more than a week from the valuation date the
+run warns on stderr and continues, because discounting a June valuation on a
+November curve is a legitimate thing to ask for and an illegitimate thing to
+do by accident. The curve's own date is written into every `curve` entry as
+`curveAsOf`, so the output is auditable either way.
+
+---
+
+## Concurrency
+
+Off by default, available with `--parallel`, and the distinction that matters
+is between parallelising a reduction and parallelising a workload.
+
+Summing one bond's discounted flows across threads would change the answer.
+Floating-point addition is not associative, so the order of partial sums would
+depend on the scheduler and the last bits of the price would vary run to run.
+That reduction stays serial, permanently.
+
+Pricing two different bonds on two threads changes nothing. They share no
+state, neither reduction is split, and each result lands in its own slot of a
+preallocated array, so output order is positional rather than arrival-ordered.
+So `--parallel` is not a trade of determinism for speed, and the check is
+cheap: the golden hash over `valuations.json` is identical with and without it.
+Run it rather than taking this paragraph on trust.
+
+```sh
+./run.sh && sha256sum out/valuations.json
+java -jar target/bond-engine-1.0.0.jar --parallel ... && sha256sum out/valuations.json
+```
+
+Whether it is faster depends entirely on the book. Seven instruments run about
+twenty times **slower** under `--parallel`, because the fork-join barrier costs
+more than the work it coordinates. 1248 instruments run about 7.8 times faster
+on sixteen logical cores. The crossover is a property of the portfolio, not of
+the engine, which is why the serial path remains the default and the choice is
+the caller's. When `--parallel` is used the engine re-asserts bit-identity
+against the serial path at runtime and prints the measured speedup.
 
 ---
 
@@ -332,9 +437,13 @@ section rather than rendering an empty one.
 
 - `out/valuations.json`: full valuations including cash-flow schedules, each
   flow carrying the coupon rate and outstanding notional that produced it, plus
-  a `demand` array when `--elasticity` is supplied
+  a `demand` array when `--elasticity` is supplied and a `curve` array when
+  `--curve` is
 - `out/report.html`: self-contained report with price/yield and demand curves,
-  inline SVG, no JavaScript, no CDN
+  inline SVG, no JavaScript, no CDN. Charts are capped at six per section to
+  keep the file small, and the cap is stated in the report whenever it
+  truncates, so a seven-row table above six charts cannot be mistaken for a
+  defect. Tables and JSON are never truncated.
 
 ---
 
