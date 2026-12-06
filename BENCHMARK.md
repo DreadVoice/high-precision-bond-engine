@@ -141,7 +141,7 @@ The invariants added with the feature, each asserted in
   other outcome means the generalisation silently moved every existing
   valuation.
 - Par generalises to amortizing debt. An instrument paying its own discount
-  rate on whatever notional is outstanding prices at exactly 100, whatever the
+  rate on whatever notional is outstanding prices at par, whatever the
   repayment schedule looks like. This is a closed-form fact about the
   arithmetic rather than a tolerance-matching exercise, so it pins the
   declining-balance logic in a way that comparing against hand-computed cash
@@ -313,7 +313,7 @@ dirty_AppB = dirty_compounded * (1 + y/f)^w / (1 + (y/f) * w)
 So the simple convention reuses the discounting path that the 59-Treasury
 cross-check already validated, and the compounded path is byte-for-byte the code
 that shipped. `out/valuations.json` still hashes to
-`a69a7268a8c55f5f1782bd2982bf40809c342a8f8ab63a0e59e2d05dcdc3b73c`.
+`113c42aef313b343aff8d1dfa3ee51c7b8338661d3ae5048590538816939f2af`.
 
 `AppendixBTest` is 55 assertions over that factor. The ten published prices above
 are pinned as test vectors and reproduce to better than 1e-5. Three of them are
@@ -401,8 +401,17 @@ A solver bug, on the first run. `YieldSolver` fell back to Brent with the lower
 bracket fixed at `-0.9 * m`. That is inside the mathematical domain but not
 inside the representable one: a fifty-year monthly bond raises a growth factor
 of 0.1 to the power of 600, which overflows to infinity, and the solver then
-refused a clean price it could in fact have inverted. The bracket now walks out
-from zero and stops at the last yield whose present value is still finite.
+refused a clean price it could in fact have inverted. The bracket walks out
+from zero in doubling steps and stops at the last yield whose present value is
+still finite.
+
+That fix was itself incomplete, and a later review found the remainder: the
+doubling was unclamped, so for an annual-pay bond it stepped from -0.64 to
+-1.28, left the domain and abandoned a bracket that existed between the two.
+The step is now clamped to the domain floor, with a bisection back to the last
+representable yield where the floor itself overflows, and six parameterised
+cases from -50% to -95% pin it. The original sentence claimed the search
+stopped at the last finite yield for eighteen commits before it did.
 
 This is the kind of defect the comfortable generator could not have produced.
 It needed a long tenor and a monthly frequency and a price quote and a Newton
@@ -468,7 +477,7 @@ the speedup, it is that there is no cost to pay for it: the SHA-256 of
 `out/valuations.json` is
 
 ```
-a69a7268a8c55f5f1782bd2982bf40809c342a8f8ab63a0e59e2d05dcdc3b73c
+113c42aef313b343aff8d1dfa3ee51c7b8338661d3ae5048590538816939f2af
 ```
 
 with and without the flag, on the same sample portfolio. Instruments are
@@ -589,6 +598,16 @@ single fact explains three things that had looked like separate puzzles:
 
 Every figure below is therefore **pinned to P-cores and labelled as such**, 3
 forks of 5 measurement iterations, 15 samples per configuration.
+
+The retracted run is still in the repository, because deleting a measurement
+one has published is worse than keeping it, but it is now named
+`benchmarks/jmh-result-unpinned-retracted.json` rather than
+`jmh-result.json`. It held the 60.54 ops/s and the 12.68x, 7.53x and 9.69x
+ratios this subsection withdraws. A reviewer opened it before reading the
+prose, found it contradicting the headline figures, and spent ten minutes
+suspecting fabrication before finding the retraction. An artifact that
+contradicts its own write-up has to say so in its filename, because that is
+the only part of it anyone reads first.
 
 | Benchmark | Bonds | Cash flows | ops/s | Error | Bond valuations/s | ns per flow |
 |---|---|---|---|---|---|---|
@@ -909,16 +928,48 @@ consistent one. Three independent environments were run against the same inputs:
 
 | Environment | OS | JDK | `valuations.json` sha256 |
 |---|---|---|---|
-| Host | Windows 11 | 26 (build 26+35-2893) | `a69a7268...dcdc3b73c` |
-| Container | Linux (musl, Liberica) | 21.0.13.1+5 | `a69a7268...dcdc3b73c` |
-| WSL2, native | Ubuntu 26.04 | 21.0.13.1+2 | `a69a7268...dcdc3b73c` |
+| Host | Windows 11 | 26 (build 26+35-2893) | `113c42ae...6939f2af` |
+| Container | Linux (musl, Liberica) | 21.0.13.1+5 | `113c42ae...6939f2af` |
+| WSL2, native | Ubuntu 26.04 | 21.0.13.1+2 | `113c42ae...6939f2af` |
 
 All three produce
-`a69a7268a8c55f5f1782bd2982bf40809c342a8f8ab63a0e59e2d05dcdc3b73c`, the golden
+`113c42aef313b343aff8d1dfa3ee51c7b8338661d3ae5048590538816939f2af`, the golden
 hash: byte-identical output across two operating systems and two JDK major
 versions. That is the claim the single-machine golden test cannot make on its
 own, and it is what the single-threaded float reductions and the explicit
-valuation date are for.
+valuation date are for. The host figure is also byte-identical under
+`--parallel`, which is the fourth run of the same comparison.
+
+### Why the golden hash changed once
+
+It was `a69a7268...dcdc3b73c` until the yield solver's Newton acceptance test
+was corrected, and a moved golden hash deserves an explanation rather than a
+regenerated file, since the test that guards it says as much in its own
+failure message.
+
+Newton used to accept when the price residual fell below 1e-12. The residual
+is a currency amount and the tolerance is dimensionless, so the test was a
+units error, and above a few thousand of face it could never be satisfied at
+all: the present value's own rounding noise is larger than 1e-12 there. Every
+such solve fell through to Brent, which converges to its own x-tolerance of
+about 5e-13 in yield and no further. Newton now accepts on the size of its own
+step, in yield units, which is the quantity Brent's tolerance measures too.
+
+The effect is visible in the sample output, in the direction that matters. One
+instrument is quoted by clean price at 101.75. The engine solves a yield from
+that quote and reprices:
+
+| | quoted | repriced | revenue at offer |
+|---|---|---|---|
+| before | 101.75 | 101.7500000001 | 814000000.0005816000 |
+| after | 101.75 | 101.7500000000 | 814000000.0000008000 |
+
+So the round trip now reproduces its own input exactly at the ten decimals the
+output carries, and the revenue figure's error falls from 5.8e-4 to 8e-7, a
+factor of about 700. Nothing about the conventions, the schedule or the
+discounting moved; the two instruments priced from yield quotes are unchanged
+to the last digit. All four environments above were re-run against the new
+hash rather than three of them being assumed to follow.
 
 ### Entry points verified
 
@@ -930,7 +981,7 @@ JDK. With a Temurin 21 and Maven 3.9.16 installed under `$HOME/.local` in WSL
 | Entry point | Environment | Result |
 |---|---|---|
 | `make run` | WSL2, GNU Make 4.4.1 | prices 7 instruments, golden hash |
-| `make test` | WSL2 | 283 tests pass |
+| `make test` | WSL2 | 283 tests pass, 292 after the solver and loader fixes |
 | `make clean`, and 10 targets under `make -n` | WSL2 | all parse and run |
 | `./run.sh` | WSL2 | golden hash |
 | `.\run.ps1` | Windows host | prices 7 instruments |
@@ -979,7 +1030,7 @@ was meant to avoid.
 
 Verified by a cold `--no-cache` build against the pinned Dockerfile: the runtime
 reports Liberica 21.0.13.1+5-LTS and `valuations.json` still hashes to
-`a69a7268a8c55f5f1782bd2982bf40809c342a8f8ab63a0e59e2d05dcdc3b73c`, the golden
+`113c42aef313b343aff8d1dfa3ee51c7b8338661d3ae5048590538816939f2af`, the golden
 hash. The container reproduces that hash for the same reason the host does: the
 image's `CMD` is exactly the command `make golden` hashes, so the check is the
 real comparison rather than a weaker one that happens to agree. Moving from

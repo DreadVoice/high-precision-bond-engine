@@ -5,6 +5,8 @@ import com.yubi.bondengine.conventions.Frequency;
 import com.yubi.bondengine.domain.TermSheet;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.LocalDate;
 
@@ -115,8 +117,37 @@ class YieldSolverTest {
                 0.08, Frequency.SEMI_ANNUAL, DayCount.of("ACT/ACT"), 1000.0);
 
         ArithmeticException e = assertThrows(ArithmeticException.class,
-                () -> BondPricer.yieldFromDirtyPrice(ts, SETTLEMENT, 1.0e20));
+                () -> BondPricer.yieldFromDirtyPrice(ts, SETTLEMENT, 1.0e305));
         assertTrue(e.getMessage().contains("bracket"),
                 "the failure should name bracketing as the cause, got: " + e.getMessage());
+    }
+
+    @Test
+    @DisplayName("a price reachable only near the domain floor still solves, rather than aborting")
+    void aTargetNearTheDomainFloorIsStillBracketed() {
+        TermSheet ts = TermSheet.regular("B", LocalDate.of(2024, 1, 15), LocalDate.of(2029, 1, 15),
+                0.08, Frequency.SEMI_ANNUAL, DayCount.of("ACT/ACT"), 1000.0);
+
+        double target = 1.0e20;
+        double y = BondPricer.yieldFromDirtyPrice(ts, SETTLEMENT, target);
+
+        assertTrue(y < -1.0, "such a price is only reachable well below -100%, got " + y);
+        assertEquals(target, BondPricer.dirtyPriceFromYield(ts, SETTLEMENT, y), target * 1e-9);
+    }
+
+    @ParameterizedTest
+    @ValueSource(doubles = {-0.50, -0.64, -0.70, -0.80, -0.90, -0.95})
+    @DisplayName("REGRESSION: an annual-pay bond inverts at yields the doubling search used to skip")
+    void annualPayBondInvertsAtDeeplyNegativeYields(double yield) {
+        TermSheet ts = TermSheet.regular("B", LocalDate.of(2024, 1, 15), LocalDate.of(2029, 1, 15),
+                0.08, Frequency.ANNUAL, DayCount.of("ACT/ACT"), 100.0);
+
+        double dirty = BondPricer.dirtyPriceFromYield(ts, SETTLEMENT, yield);
+        double recovered = BondPricer.yieldFromDirtyPrice(ts, SETTLEMENT, dirty);
+
+        assertEquals(yield, recovered, 1e-9,
+                "the bracket search doubled its step from zero and overshot the domain floor at "
+                        + "-1.28 for annual frequency, abandoning a bracket that existed between "
+                        + "-0.64 and the floor");
     }
 }

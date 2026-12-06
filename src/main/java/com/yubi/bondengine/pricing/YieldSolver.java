@@ -27,9 +27,26 @@ import java.util.function.DoubleUnaryOperator;
  * domain but not inside the representable one: a fifty-year monthly bond
  * discounted at that yield raises a growth factor of 0.1 to the power of
  * 600, which overflows to infinity, and the solver then refused a price it
- * could in fact have inverted. The bound now walks out from zero and stops
- * at the last yield whose present value is still finite, so the bracket
- * covers everything the arithmetic can actually reach.
+ * could in fact have inverted. The bound walks out from zero in doubling
+ * steps, clamped to the domain floor instead of allowed to overshoot it,
+ * and where the floor itself is unrepresentable it bisects back to the last
+ * yield whose present value is finite.
+ *
+ * <p>That clamp replaced a defect an external review found. Doubling alone
+ * stepped from -0.64 to -1.28 on an annual-pay bond, left the domain, and
+ * abandoned a bracket that existed between the two, so a yield the loader
+ * accepts as input became unreachable while the documentation claimed the
+ * search stopped at the last finite yield. It now does.
+ *
+ * <p>Newton converges on the size of its own step, in yield units, which is
+ * the same quantity Brent's tolerance measures. It previously accepted on
+ * the price residual instead, comparing a currency amount against a
+ * dimensionless 1e-12, and that units mismatch had a measurable cost the
+ * same review found: above a few thousand of face the residual cannot reach
+ * 1e-12 in doubles at all, because the present value's own rounding noise is
+ * larger than that, so the fast path stopped firing and every solve fell
+ * through to Brent. Solve time spread 11x on notional alone, 3.5us at a face
+ * of 100 against 33us at 100,000, for answers that were never wrong.
  */
 public final class YieldSolver {
 
@@ -73,9 +90,6 @@ public final class YieldSolver {
             if (!Double.isFinite(f)) {
                 return Double.NaN;
             }
-            if (Math.abs(f) <= DEFAULT_TOLERANCE) {
-                return y;
-            }
             double df = Discounting.presentValueDerivative(flows, y, m, stub);
             if (!Double.isFinite(df) || df == 0.0) {
                 return Double.NaN;
@@ -85,8 +99,11 @@ public final class YieldSolver {
             if (!Double.isFinite(next) || next <= domainFloor) {
                 return Double.NaN;
             }
-            if (Math.abs(next - y) < 1e-16) {
-                return Math.abs(residual.applyAsDouble(next)) <= DEFAULT_TOLERANCE ? next : Double.NaN;
+            if (Math.abs(step) <= DEFAULT_TOLERANCE * Math.max(1.0, Math.abs(next))) {
+                return next;
+            }
+            if (next == y) {
+                return next;
             }
             y = next;
         }
@@ -112,20 +129,46 @@ public final class YieldSolver {
         }
 
         double domainFloor = -periodsPerYear * (1.0 - Discounting.MIN_GROWTH_FACTOR);
+        double lastFinite = 0.0;
         double span = 0.01;
-        for (int i = 0; i < 60 && -span > domainFloor; i++) {
+        boolean floorProbed = false;
+        for (int i = 0; i < 80 && !floorProbed; i++) {
             double candidate = -span;
+            if (!(candidate > domainFloor)) {
+                candidate = Math.nextUp(domainFloor);
+                floorProbed = true;
+            }
             double fc = f.applyAsDouble(candidate);
             if (!Double.isFinite(fc)) {
-                break;
+                candidate = lastFiniteYield(f, lastFinite, candidate);
+                fc = f.applyAsDouble(candidate);
+                floorProbed = true;
             }
-            if (fc > 0.0) {
+            if (Double.isFinite(fc) && fc > 0.0) {
                 return new double[]{candidate, hi};
             }
+            lastFinite = candidate;
             span *= 2.0;
         }
         throw new ArithmeticException(
                 "yield solver: could not bracket a root; the target price may be unreachable for these cash flows");
+    }
+
+    private static double lastFiniteYield(DoubleUnaryOperator f, double finite, double nonFinite) {
+        double good = finite;
+        double bad = nonFinite;
+        for (int i = 0; i < 100; i++) {
+            double mid = 0.5 * (good + bad);
+            if (mid == good || mid == bad) {
+                break;
+            }
+            if (Double.isFinite(f.applyAsDouble(mid))) {
+                good = mid;
+            } else {
+                bad = mid;
+            }
+        }
+        return good;
     }
 
     static double brent(DoubleUnaryOperator f, double[] bracket, double tol) {

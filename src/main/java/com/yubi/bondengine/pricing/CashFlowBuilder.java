@@ -24,7 +24,9 @@ import java.util.Set;
  * date would discount its next coupon by actual days over 365, which is not
  * exactly 0.5 for a semi-annual bond, and the par-price invariant would fail
  * in the eighth decimal place. In period space the exponents are exactly 1,
- * 2, 3 and so on, and par holds to the last bit.
+ * 2, 3 and so on, and par holds to about ten ulps, 1.3e-13 worst case across
+ * the conventions tested, which is the rounding floor of the sum rather than
+ * a convention error.
  *
  * <p>A coupon period can legitimately accrue nothing. A 30/360-family
  * convention assigns zero days to 30 March through 31 March, so a monthly
@@ -35,8 +37,8 @@ import java.util.Set;
  * exactly that shape and used to throw when priced on their own issue date.
  *
  * <p>Regular periods advance the exponent by exactly one, as an integer
- * increment rather than a measured length, so the par invariant stays
- * bit-exact. A stub advances it by its own measured length in quasi-coupon
+ * increment rather than a measured length, so the par invariant keeps its
+ * full precision. A stub advances it by its own measured length in quasi-coupon
  * periods, which is the only way a 77-day final period sits 0.42 periods
  * after its predecessor instead of a full one.
  *

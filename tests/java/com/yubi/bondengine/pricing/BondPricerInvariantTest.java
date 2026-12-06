@@ -41,15 +41,19 @@ class BondPricerInvariantTest {
             "SEMI_ANNUAL,ACT/360", "SEMI_ANNUAL,ACT/365F", "SEMI_ANNUAL,30/360",
             "SEMI_ANNUAL,30/360US", "SEMI_ANNUAL,30E/360", "ANNUAL,30E/360"
     })
-    @DisplayName("INVARIANT: coupon rate equal to yield prices to exactly 100 on a coupon date")
+    @DisplayName("INVARIANT: coupon rate equal to yield prices to par within ten ulps on a coupon date")
     void parPricingIsExact(String frequency, String dayCount) {
         double rate = 0.08;
         TermSheet ts = bond(rate, Frequency.of(frequency), dayCount);
 
         double clean = BondPricer.cleanPriceFromYield(ts, COUPON_DATE, rate);
 
-        assertEquals(100.0, clean, 1e-10,
-                "a bond whose coupon equals its yield must price at exactly par");
+        assertEquals(100.0, clean, 1e-12,
+                "a bond whose coupon equals its yield must price at par to the floating-point "
+                        + "floor of the computation; the worst case measured across these "
+                        + "combinations is 1.3e-13, about ten ulps of 100, and this asserts 1e-12 "
+                        + "so that a regression in the discount exponents is caught while an "
+                        + "honest rounding difference is not");
         assertEquals(0.0, BondPricer.accruedInterest(ts, COUPON_DATE), 1e-12,
                 "accrued interest must be zero on a coupon date");
     }

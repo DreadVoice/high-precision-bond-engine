@@ -66,7 +66,7 @@ two retracted earlier measurements are in `BENCHMARK.md`.
 The full test suite is a separate command, deliberately:
 
 ```sh
-./test.sh           # or: make test   (283 tests)
+./test.sh           # or: make test   (292 tests)
 ```
 
 Part of that suite runs over a generated out-of-sample portfolio of 1248
@@ -176,7 +176,7 @@ producing a quietly wrong report.
 
 | Invariant | Where it is proved |
 |---|---|
-| Coupon equal to yield prices to **exactly 100** on a coupon date, under every convention | `BondPricerInvariantTest.parPricingIsExact` |
+| Coupon equal to yield prices to par on a coupon date, under every convention, worst case **1.3e-13** | `BondPricerInvariantTest.parPricingIsExact` (asserts 1e-12) |
 | `dirty == clean + accrued`, to 1e-12 | `PricingResult.assertPriceIdentity`, tested across a full period |
 | Price is **strictly** decreasing in yield, no exceptions | `priceStrictlyDecreasingInYield` (600 points) |
 | `yield(price(y)) == y` to 1e-10 | `roundTripParity` (400 randomised instruments, fixed seed) |
@@ -189,7 +189,7 @@ producing a quietly wrong report.
 | A flat curve and the single yield implied by its own price agree to 1e-9 | `flatCurveCollapsesToASingleYield` |
 | Optional output sections never perturb the default document | `CurveValuationOutputTest.defaultJsonIsUnchanged` |
 | Discount factors strictly decreasing on every curve tested, so forward rates stay positive | `ZeroCurveTest`, `CurveCsvLoaderTest` |
-| Par generalises to amortizing debt: paying the discount rate on the outstanding balance prices to exactly 100 | `StepUpAmortizingTest.parHoldsForAmortizingBond` |
+| Par generalises to amortizing debt: paying the discount rate on the outstanding balance prices to par | `StepUpAmortizingTest.parHoldsForAmortizingBond` |
 | A single-step fixed schedule reproduces the scalar-rate path **bit for bit** | `fixedScheduleReproducesScalarPath` |
 | Principal cash flows sum to face value exactly, and only on tranche dates | `principalRepaymentsSumToFace` |
 | A coupon is recomputable from the rate and notional printed on its own output row | `stepUpRateChangesOnContractDate` |
@@ -207,7 +207,12 @@ flow carries its distance from settlement measured in coupon periods. If time
 were measured in years, a semi-annual bond settling on a coupon date would
 discount its next coupon by (actual days)/365, which is not exactly 0.5, and the
 par-price invariant would fail in the eighth decimal. In period space the
-exponents are exactly 1, 2, 3, … and par holds to the last bit.
+exponents are exactly 1, 2, 3, … and par holds to about ten ulps: the worst
+case across all ten convention and frequency combinations tested is 1.3e-13,
+which is the rounding floor of summing sixty `Math.pow` terms rather than a
+convention error. Earlier revisions of this file called that "bit-exact". It
+is not, an external review falsified it in one probe, and overstating
+precision in a project about precision is worth more than the adjective was.
 
 **Validation lives in constructors.** `TermSheet` is a record that validates in
 its compact constructor, so "a TermSheet exists" means "a TermSheet is
@@ -261,7 +266,7 @@ coupon**: on the 77-day final period of the sample's `STUB-BACK-2032` that was
 therefore carries the notional bounds alongside the accrual window, and
 `CashFlowBuilder` advances the discount exponent by a stub's measured length
 in notional periods rather than by a whole one. Regular periods still advance
-by an integer, so the par invariant stays bit-exact.
+by an integer, so the par invariant keeps its full precision.
 
 **The invariant suite could not have caught that, and the reason generalises.**
 Every invariant in the table above is a self-consistency property: par at
@@ -295,12 +300,25 @@ workload.
 **Day counts:** ACT/360, ACT/365F, 30/360 (Bond Basis, ISDA 4.16(f)), 30/360 US
 (SIA, with both end-of-February rules), 30E/360 (Eurobond), ACT/ACT ISMA.
 
-**Frequencies:** zero-coupon, annual, semi-annual, quarterly, monthly.
+**Frequencies:** zero-coupon, annual, semi-annual, quarterly, monthly. The
+integer coupons-per-year aliases are accepted too, so `frequency = 2` loads
+as semi-annual and `0` as zero-coupon, which is what vendor extracts tend to
+carry.
 
 **Roll conventions:** none, following, modified following, preceding, with an
 injectable holiday calendar. No holiday table is hardcoded, because a baked-in
 calendar would be exactly the kind of over-fitted lookup the challenge
 disqualifies.
+
+The honest limitation, which an external review raised and this file used to
+omit: there is also no CLI flag that supplies one, so from the documented
+entry point every run uses `HolidayCalendar.weekendsOnly()`. A bond maturing
+on a weekday market holiday therefore prints a payment date on that holiday.
+Discount exponents come from unadjusted accrual dates, so no price moves, but
+the payment dates in `valuations.json` are wrong for that case. The calendar
+is a constructor argument on the library path; wiring it to a flag needs a
+holiday file format, which is a design decision rather than an oversight, and
+it is not done.
 
 **Irregular structures:** front stubs (explicit or implicit), back stubs,
 end-of-month rolls including February in leap and non-leap years, step-up
@@ -490,8 +508,12 @@ twenty times **slower** under `--parallel`, because the fork-join barrier costs
 more than the work it coordinates. 1248 instruments run about 7.8 times faster
 on sixteen logical cores. The crossover is a property of the portfolio, not of
 the engine, which is why the serial path remains the default and the choice is
-the caller's. When `--parallel` is used the engine re-asserts bit-identity
-against the serial path at runtime and prints the measured speedup.
+the caller's. `--parallel --benchmark` re-asserts bit-identity against the
+serial path at runtime and prints the measured speedup; `--parallel` alone
+just prices, since both of those live in the throughput report. This file
+previously described the self-check as unconditional, in the same paragraph
+that invites you to run it rather than take it on trust, which an external
+review duly did.
 
 ---
 
@@ -550,8 +572,12 @@ section rather than rendering an empty one.
   The script layer is progressive enhancement. Java writes the complete table
   and the static charts unconditionally, so with scripting disabled the file is
   exactly the report it was before any of this existed. What the browser is
-  permitted to compute is narrow by design: the price/yield power sum, and
-  formatting. Every discount exponent it uses was computed by this engine and
+  permitted to compute is narrow by design: the price/yield power sum, the
+  simple-interest stub factor that Appendix B instruments need, and
+  formatting. A reviewer re-deriving those prices with a plain power sum and
+  no stub factor will disagree by about 1.4e-2 per 100 on a SIMPLE instrument
+  and conclude the report is broken; it is not, and this sentence used to be
+  terse enough to send them looking. Every discount exponent it uses was computed by this engine and
   emitted per cash flow, so no day count, roll or stub convention is ever
   reimplemented in JavaScript. `PayloadSufficiencyTest` runs that same sum over
   the emitted text and asserts it reproduces the engine'''s own price to 1e-8,

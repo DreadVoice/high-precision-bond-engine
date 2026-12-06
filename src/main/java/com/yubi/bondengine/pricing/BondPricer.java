@@ -13,13 +13,13 @@ import java.util.List;
  * The engine's public pricing surface.
  *
  * <p>All prices are quoted per 100 of face value, the market convention, so
- * a bond trading at par prices to exactly 100.0 regardless of its notional.
+ * a bond trading at par prices to 100.0 regardless of its notional.
  *
  * <p>Invariants guaranteed here, each asserted in the test suite: dirty
  * equals clean plus accrued, exactly, by construction; a coupon rate equal
- * to the yield implies a clean price of exactly 100 on a coupon date; price
- * is strictly decreasing in yield; and the price/yield round trip returns
- * the original yield to within 1e-10.
+ * to the yield implies a clean price of 100 on a coupon date, to within
+ * 1.3e-13 and asserted at 1e-12; price is strictly decreasing in yield; and
+ * the price/yield round trip returns the original yield to within 1e-10.
  *
  * <p>Each instrument's {@code stubDiscounting} convention is read from its
  * term sheet and threaded through pricing, inversion and sensitivities

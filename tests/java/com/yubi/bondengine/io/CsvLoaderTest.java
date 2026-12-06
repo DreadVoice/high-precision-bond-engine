@@ -9,6 +9,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
@@ -30,6 +31,42 @@ class CsvLoaderTest {
         Path p = tmp.resolve(name);
         Files.writeString(p, String.join(System.lineSeparator(), lines) + System.lineSeparator());
         return p;
+    }
+
+    @Test
+    @DisplayName("REGRESSION: a row with fewer fields than the header is rejected, not defaulted")
+    void aTruncatedRowIsRejected() throws IOException {
+        Path p = write("truncated.csv",
+                "id,issue_date,maturity_date,coupon_rate,frequency,day_count,face_value,"
+                        + "business_day_convention,end_of_month",
+                "X,2024-01-15,2029-01-15,0.08,SEMI_ANNUAL,ACT/ACT,1000");
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> TermSheetCsvLoader.load(p));
+
+        assertTrue(e.getMessage().contains("7 fields")
+                        && e.getMessage().contains("header declares 9"),
+                "the error must name both counts, because the failure it replaces was silent: "
+                        + "absent trailing cells defaulted exactly as empty ones do, so an export "
+                        + "that dropped columns priced with substituted conventions. Got: "
+                        + e.getMessage());
+    }
+
+    @Test
+    @DisplayName("REGRESSION: a quoted field may contain a comma without shifting later columns")
+    void aQuotedFieldMayContainAComma() throws IOException {
+        Path p = write("quoted.csv",
+                "id,name,issue_date,maturity_date,coupon_rate,frequency,day_count,face_value",
+                "X,\"Govt of India, 5% 2030\",2024-01-15,2029-01-15,0.08,SEMI_ANNUAL,ACT/ACT,1000");
+
+        List<TermSheet> sheets = TermSheetCsvLoader.load(p);
+
+        assertEquals(1, sheets.size());
+        assertEquals("X", sheets.get(0).id());
+        assertEquals(LocalDate.of(2024, 1, 15), sheets.get(0).issueDate(),
+                "splitting on every comma shifted each later column by one, so the issue date "
+                        + "was parsed from the tail of the name and the error named the wrong "
+                        + "column");
     }
 
     @Test
