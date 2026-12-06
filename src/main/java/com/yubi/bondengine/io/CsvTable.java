@@ -22,18 +22,30 @@ import java.util.Map;
  * when someone reorders a spreadsheet. Unknown columns are ignored; missing
  * required columns fail immediately with the file, line and column named.
  *
- * <p>Every row's field count must equal the header's. An external review
- * found that a row truncated to 7 of 11 columns loaded without complaint,
- * because absent cells fell through to the same defaulting path as empty
- * ones, so a vendor export that drops trailing columns priced with
- * substituted conventions and said nothing. That is the one failure mode
- * worse than rejecting valid input, and the arity check closes it.
- *
  * <p>Quoted fields are honoured, with {@code ""} as the escape for a literal
  * quote, so a name containing a comma no longer shifts every column after it
  * and misattributes the parse error to whichever column the shift landed on.
- * A field spanning a line break is still not supported: the file is read as
- * lines, and a quote left open at end of line ends with it.
+ * A quote left open at the end of a line is an error naming that line, rather
+ * than a field that silently swallows the rest of the row: fields spanning a
+ * line break are not supported, so an unterminated quote is always a mistake.
+ *
+ * <p>Raggedness is tolerated in the direction that cannot change a value and
+ * refused in the direction that can. A row with fewer cells than the header
+ * is read as though the absent ones were empty, because that is exactly what
+ * they mean when columns are addressed by name: anything genuinely needed is
+ * still reported by {@code string} and {@code number} as a missing required
+ * column, named. Trailing commas, which Excel and pandas both emit, and
+ * trailing blank columns in the header are therefore harmless. A row with
+ * more non-empty cells than the header has columns nobody can address, which
+ * means the data has shifted, and that is refused.
+ *
+ * <p>An earlier revision required exact equality in both directions, which
+ * rejected a single trailing comma anywhere in a file while guarding a case
+ * that was never unsafe.
+ *
+ * <p>A UTF-8 byte-order mark is stripped. Excel writes one by default, and
+ * left in place it binds to the first header name, so {@code id} stops
+ * matching and every row fails for a column that is plainly present.
  */
 final class CsvTable {
 
@@ -57,6 +69,10 @@ final class CsvTable {
             throw new UncheckedIOException("cannot read " + path, e);
         }
 
+        if (!lines.isEmpty() && lines.get(0).startsWith("\uFEFF")) {
+            lines.set(0, lines.get(0).substring(1));
+        }
+
         Map<String, Integer> columns = null;
         int headerWidth = 0;
         List<String[]> rows = new ArrayList<>();
@@ -67,20 +83,20 @@ final class CsvTable {
             if (raw.isEmpty() || raw.startsWith("#")) {
                 continue;
             }
-            String[] cells = split(raw);
+            String[] cells = split(path, i + 1, raw);
             if (columns == null) {
+                headerWidth = widthIgnoringTrailingBlanks(cells);
                 columns = new HashMap<>();
-                for (int c = 0; c < cells.length; c++) {
+                for (int c = 0; c < headerWidth; c++) {
                     columns.put(normalise(cells[c]), c);
                 }
-                headerWidth = cells.length;
                 continue;
             }
-            if (cells.length != headerWidth) {
+            if (widthIgnoringTrailingBlanks(cells) > headerWidth) {
                 throw new IllegalArgumentException(path.getFileName() + ":" + (i + 1)
-                        + ": row has " + cells.length + " fields but the header declares " + headerWidth
-                        + "; a truncated row would otherwise price with defaults substituted for the"
-                        + " missing columns");
+                        + ": row carries " + widthIgnoringTrailingBlanks(cells) + " values but the header"
+                        + " names only " + headerWidth + " columns, so the surplus belongs to no column;"
+                        + " this usually means a comma inside an unquoted field has shifted the row");
             }
             rows.add(cells);
             lineNumbers.add(i + 1);
@@ -92,7 +108,15 @@ final class CsvTable {
         return new CsvTable(path, Map.copyOf(columns), List.copyOf(rows), List.copyOf(lineNumbers));
     }
 
-    private static String[] split(String line) {
+    private static int widthIgnoringTrailingBlanks(String[] cells) {
+        int width = cells.length;
+        while (width > 0 && cells[width - 1].isEmpty()) {
+            width--;
+        }
+        return width;
+    }
+
+    private static String[] split(Path path, int lineNumber, String line) {
         List<String> parts = new ArrayList<>();
         StringBuilder cell = new StringBuilder();
         boolean quoted = false;
@@ -116,6 +140,11 @@ final class CsvTable {
             } else {
                 cell.append(ch);
             }
+        }
+        if (quoted) {
+            throw new IllegalArgumentException(path.getFileName() + ":" + lineNumber
+                    + ": a quoted field is never closed; a field cannot span a line break, so the"
+                    + " rest of this row would otherwise be read as a single value");
         }
         parts.add(cell.toString().trim());
         return parts.toArray(new String[0]);

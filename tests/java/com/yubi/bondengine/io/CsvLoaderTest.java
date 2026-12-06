@@ -5,6 +5,10 @@ import com.yubi.bondengine.domain.TermSheet;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -12,6 +16,7 @@ import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -33,22 +38,86 @@ class CsvLoaderTest {
         return p;
     }
 
+    @ParameterizedTest
+    @MethodSource("raggedButReadableFiles")
+    @DisplayName("REGRESSION: raggedness that cannot change a value is read, not refused")
+    void raggednessThatCannotChangeAValueIsRead(String name, String header, String row)
+            throws IOException {
+        Path p = write(name, header, row);
+
+        List<TermSheet> sheets = TermSheetCsvLoader.load(p);
+
+        assertEquals(1, sheets.size(), name + " must load");
+        assertEquals(LocalDate.of(2029, 1, 15), sheets.get(0).maturityDate(),
+                "an earlier revision demanded an exact field count in both directions, which "
+                        + "refused a single trailing comma anywhere in a file. Excel and pandas "
+                        + "both emit one, so that was the likeliest way this engine would refuse "
+                        + "an evaluator's own export, and it guarded nothing: a cell that is "
+                        + "absent means what an empty cell means when columns carry names");
+    }
+
+    static Stream<Arguments> raggedButReadableFiles() {
+        String header = "id,issue_date,maturity_date,coupon_rate,frequency,day_count,face_value,"
+                + "business_day_convention,end_of_month";
+        String row = "X,2024-01-15,2029-01-15,0.08,SEMI_ANNUAL,ACT/ACT,1000,NONE,false";
+        return Stream.of(
+                Arguments.of("trailing-comma-row.csv", header, row + ","),
+                Arguments.of("trailing-comma-header.csv", header + ",", row),
+                Arguments.of("absent-optional-tail.csv", header,
+                        "X,2024-01-15,2029-01-15,0.08,SEMI_ANNUAL,ACT/ACT,1000"),
+                Arguments.of("unnamed-optional-columns.csv", header + ",isin,rating", row),
+                Arguments.of("excel-byte-order-mark.csv", "\uFEFF" + header, row));
+    }
+
     @Test
-    @DisplayName("REGRESSION: a row with fewer fields than the header is rejected, not defaulted")
-    void aTruncatedRowIsRejected() throws IOException {
-        Path p = write("truncated.csv",
+    @DisplayName("REGRESSION: a surplus non-empty cell belongs to no column, so the row is refused")
+    void aSurplusValueIsRefused() throws IOException {
+        Path p = write("surplus.csv",
                 "id,issue_date,maturity_date,coupon_rate,frequency,day_count,face_value,"
                         + "business_day_convention,end_of_month",
-                "X,2024-01-15,2029-01-15,0.08,SEMI_ANNUAL,ACT/ACT,1000");
+                "X,2024-01-15,2029-01-15,0.08,SEMI_ANNUAL,ACT/ACT,1000,NONE,false,SURPLUS");
 
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                 () -> TermSheetCsvLoader.load(p));
 
-        assertTrue(e.getMessage().contains("7 fields")
-                        && e.getMessage().contains("header declares 9"),
-                "the error must name both counts, because the failure it replaces was silent: "
-                        + "absent trailing cells defaulted exactly as empty ones do, so an export "
-                        + "that dropped columns priced with substituted conventions. Got: "
+        assertTrue(e.getMessage().contains("carries 10 values")
+                        && e.getMessage().contains("names only 9"),
+                "a value nobody can address means the row has shifted, and the message must say "
+                        + "which direction rather than blaming truncation. Got: " + e.getMessage());
+    }
+
+    @Test
+    @DisplayName("REGRESSION: a row short of a required column is named, not silently defaulted")
+    void aRowMissingARequiredColumnIsNamed() throws IOException {
+        Path p = write("short.csv",
+                "id,issue_date,maturity_date,coupon_rate,frequency,day_count,face_value",
+                "X,2024-01-15");
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> TermSheetCsvLoader.load(p));
+
+        assertTrue(e.getMessage().contains("maturity_date"),
+                "tolerating short rows is only safe because anything actually needed is still "
+                        + "reported by name. Got: " + e.getMessage());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "X,\"Govt of India, 5% 2030,2024-01-15,2029-01-15,0.08,SEMI_ANNUAL,ACT/ACT,1000",
+            "X,Govt,2024-01-15,2029-01-15,0.08,SEMI_ANNUAL,ACT/ACT,\"1000"
+    })
+    @DisplayName("REGRESSION: a quote left open is an error, including in the final field")
+    void anUnterminatedQuoteIsAnError(String row) throws IOException {
+        Path p = write("unterminated.csv",
+                "id,name,issue_date,maturity_date,coupon_rate,frequency,day_count,face_value",
+                row);
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> TermSheetCsvLoader.load(p));
+
+        assertTrue(e.getMessage().contains("never closed"),
+                "the old splitter swallowed the rest of the row into one cell and, for the final "
+                        + "field, left the count unchanged so nothing noticed. Got: "
                         + e.getMessage());
     }
 

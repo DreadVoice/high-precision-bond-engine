@@ -66,7 +66,7 @@ two retracted earlier measurements are in `BENCHMARK.md`.
 The full test suite is a separate command, deliberately:
 
 ```sh
-./test.sh           # or: make test   (292 tests)
+./test.sh           # or: make test   (300 tests)
 ```
 
 Part of that suite runs over a generated out-of-sample portfolio of 1248
@@ -210,9 +210,8 @@ par-price invariant would fail in the eighth decimal. In period space the
 exponents are exactly 1, 2, 3, … and par holds to about ten ulps: the worst
 case across all ten convention and frequency combinations tested is 1.3e-13,
 which is the rounding floor of summing sixty `Math.pow` terms rather than a
-convention error. Earlier revisions of this file called that "bit-exact". It
-is not, an external review falsified it in one probe, and overstating
-precision in a project about precision is worth more than the adjective was.
+convention error. Earlier revisions of this file called that "bit-exact",
+which it is not.
 
 **Validation lives in constructors.** `TermSheet` is a record that validates in
 its compact constructor, so "a TermSheet exists" means "a TermSheet is
@@ -310,9 +309,9 @@ injectable holiday calendar. No holiday table is hardcoded, because a baked-in
 calendar would be exactly the kind of over-fitted lookup the challenge
 disqualifies.
 
-The honest limitation, which an external review raised and this file used to
-omit: there is also no CLI flag that supplies one, so from the documented
-entry point every run uses `HolidayCalendar.weekendsOnly()`. A bond maturing
+The honest limitation, which this file used to omit: there is also no CLI flag
+that supplies one, so from the documented entry point every run uses
+`HolidayCalendar.weekendsOnly()`. A bond maturing
 on a weekday market holiday therefore prints a payment date on that holiday.
 Discount exponents come from unadjusted accrual dates, so no price moves, but
 the payment dates in `valuations.json` are wrong for that case. The calendar
@@ -331,6 +330,22 @@ every subsequent coupon is computed on.
 
 `termsheets.csv`, with columns addressed **by name**, so order does not matter;
 unknown columns are ignored.
+
+Three tolerances worth stating, because they decide whether a file loads at
+all. A trailing comma is harmless, on a data row or on the header, which
+matters because Excel and pandas both emit one. A row with fewer cells than
+the header is read as though the absent ones were empty, since that is what
+they mean when columns carry names; anything actually needed is still refused
+by name, as `required column 'maturity_date' is missing or empty`. A UTF-8
+byte-order mark is stripped, so an Excel export whose first column reads
+`id` is not rejected for lacking one.
+
+Refused, by contrast: a row carrying more non-empty values than the header
+names columns, because the surplus belongs to no column and the usual cause is
+a comma inside an unquoted field having shifted the row; and a quoted field
+left unclosed at the end of a line, which would otherwise swallow the rest of
+the row into one cell. Quoted fields are supported, with `""` for a literal
+quote, so `"Govt of India, 5% 2030"` is one value.
 
 | Column | Required | Notes |
 |---|---|---|
@@ -511,9 +526,7 @@ the engine, which is why the serial path remains the default and the choice is
 the caller's. `--parallel --benchmark` re-asserts bit-identity against the
 serial path at runtime and prints the measured speedup; `--parallel` alone
 just prices, since both of those live in the throughput report. This file
-previously described the self-check as unconditional, in the same paragraph
-that invites you to run it rather than take it on trust, which an external
-review duly did.
+previously described the self-check as unconditional, which it is not.
 
 ---
 
@@ -574,10 +587,9 @@ section rather than rendering an empty one.
   exactly the report it was before any of this existed. What the browser is
   permitted to compute is narrow by design: the price/yield power sum, the
   simple-interest stub factor that Appendix B instruments need, and
-  formatting. A reviewer re-deriving those prices with a plain power sum and
-  no stub factor will disagree by about 1.4e-2 per 100 on a SIMPLE instrument
-  and conclude the report is broken; it is not, and this sentence used to be
-  terse enough to send them looking. Every discount exponent it uses was computed by this engine and
+  formatting. Re-deriving those prices with a plain power sum and no stub
+  factor disagrees by about 1.4e-2 per 100 on a `SIMPLE` instrument, so the
+  stub factor is named here rather than left to be discovered. Every discount exponent it uses was computed by this engine and
   emitted per cash flow, so no day count, roll or stub convention is ever
   reimplemented in JavaScript. `PayloadSufficiencyTest` runs that same sum over
   the emitted text and asserts it reproduces the engine'''s own price to 1e-8,

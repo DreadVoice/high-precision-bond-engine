@@ -410,8 +410,32 @@ doubling was unclamped, so for an annual-pay bond it stepped from -0.64 to
 -1.28, left the domain and abandoned a bracket that existed between the two.
 The step is now clamped to the domain floor, with a bisection back to the last
 representable yield where the floor itself overflows, and six parameterised
-cases from -50% to -95% pin it. The original sentence claimed the search
-stopped at the last finite yield for eighteen commits before it did.
+cases from -50% to -95% pin it. Until then the sentence above described
+behaviour the function did not have.
+
+### Solve time is now flat in notional
+
+Newton used to accept on the price residual, a currency amount, against a
+dimensionless 1e-12. Above a few thousand of face that is unreachable, because
+the present value's own rounding noise exceeds it, so the fast path stopped
+firing and every solve fell through to Brent. Measured on a 20-year
+semi-annual 6.8% bond, 40 flows, best of 5 runs of 20,000 solves after 50,000
+warm-up iterations, JDK 26:
+
+| Face | us/solve |
+|---|---|
+| 100 | 5.89 |
+| 1,000 | 6.13 |
+| 10,000 | 5.98 |
+| 100,000 | 6.25 |
+| 1,000,000,000,000 | 5.93 |
+
+A **1.06x** spread across ten orders of magnitude of notional, which is run to
+run noise. The review that found the defect measured the old code at 3.47us at
+a face of 100 rising to 39.65us at 1e12, an 11x spread on notional alone, for
+answers that were never wrong. Both the shipped sample files and the JMH
+`yieldFromPrice` fixture use a face of 1000, so every solver figure this
+project published before the fix was a measurement of the slow path.
 
 This is the kind of defect the comfortable generator could not have produced.
 It needed a long tenor and a monthly frequency and a price quote and a Newton
@@ -600,14 +624,11 @@ Every figure below is therefore **pinned to P-cores and labelled as such**, 3
 forks of 5 measurement iterations, 15 samples per configuration.
 
 The retracted run is still in the repository, because deleting a measurement
-one has published is worse than keeping it, but it is now named
-`benchmarks/jmh-result-unpinned-retracted.json` rather than
-`jmh-result.json`. It held the 60.54 ops/s and the 12.68x, 7.53x and 9.69x
-ratios this subsection withdraws. A reviewer opened it before reading the
-prose, found it contradicting the headline figures, and spent ten minutes
-suspecting fabrication before finding the retraction. An artifact that
-contradicts its own write-up has to say so in its filename, because that is
-the only part of it anyone reads first.
+one has published is worse than keeping it, but it is named
+`benchmarks/jmh-result-unpinned-retracted.json` rather than `jmh-result.json`.
+It holds the 60.54 ops/s and the 12.68x, 7.53x and 9.69x ratios this
+subsection withdraws. An artifact that contradicts its own write-up has to say
+so in its filename, since that is the part of it read first.
 
 | Benchmark | Bonds | Cash flows | ops/s | Error | Bond valuations/s | ns per flow |
 |---|---|---|---|---|---|---|
@@ -967,9 +988,21 @@ that quote and reprices:
 So the round trip now reproduces its own input exactly at the ten decimals the
 output carries, and the revenue figure's error falls from 5.8e-4 to 8e-7, a
 factor of about 700. Nothing about the conventions, the schedule or the
-discounting moved; the two instruments priced from yield quotes are unchanged
-to the last digit. All four environments above were re-run against the new
-hash rather than three of them being assumed to follow.
+discounting moved: the cash-flow amounts, the discount exponents and the
+target are bit-identical between the two versions, which was checked by
+dumping them rather than inferred from the diff.
+
+The sample carries seven instruments, five quoted by yield and two by clean
+price. The five yield-quoted ones are unchanged byte for byte, since nothing
+solves for them. **Both** price-quoted instruments improved; only one moved
+far enough to cross the tenth decimal and appear in the diff, so the four-line
+diff understates the reach rather than bounding it. An independent check
+against the true root of the same system, computed to 60 digits, put the
+moved instrument's yield 1.3e-16 from exact where it had been 1.5e-13, so the
+underlying gain is nearer 1000x than the 700x visible in the revenue figure.
+
+All four environments above were re-run against the new hash rather than three
+of them being assumed to follow.
 
 ### Entry points verified
 
@@ -981,7 +1014,7 @@ JDK. With a Temurin 21 and Maven 3.9.16 installed under `$HOME/.local` in WSL
 | Entry point | Environment | Result |
 |---|---|---|
 | `make run` | WSL2, GNU Make 4.4.1 | prices 7 instruments, golden hash |
-| `make test` | WSL2 | 283 tests pass, 292 after the solver and loader fixes |
+| `make test` | WSL2 | 283 tests pass, 300 after the solver and loader fixes |
 | `make clean`, and 10 targets under `make -n` | WSL2 | all parse and run |
 | `./run.sh` | WSL2 | golden hash |
 | `.\run.ps1` | Windows host | prices 7 instruments |

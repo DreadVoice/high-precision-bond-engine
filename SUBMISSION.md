@@ -64,7 +64,7 @@ addition not being associative. A static test fails the build if any source
 reads the clock.
 
 1248 generated out-of-sample instruments cover day-of-month 29-31, February
-29, every convention, stubs, step-ups and amortization. **292 tests passing.**
+29, every convention, stubs, step-ups and amortization. **300 tests passing.**
 
 ## 6. Empirical Benchmarks & Performance Metrics
 
@@ -95,9 +95,9 @@ denied this repository, given only public sources and a schema, wrote its own
 pricer: 59 Treasuries agreed to 5e-9, the printing floor, on eight metrics.
 Further agents reviewed independently, each attacking a dimension the
 survivors held fixed: seven defects, three introduced by the fixes before
-them. One falsified two documented claims about the solver's edges rather
-than any arithmetic; fixing them moved the golden hash, a quoted 101.75 now
-repricing to 101.7500000000. Isolation makes
+them. One falsified two documented claims about the solver's edges; fixing
+the units moved the golden hash, 101.75 now repricing to 101.7500000000 and
+solve time going flat in notional. Isolation makes
 agreement evidence, not echo; review makes a green suite falsifiable.
 
 **Case 1.** A gap neither implementation had: Treasury's auction math
