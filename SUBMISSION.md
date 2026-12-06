@@ -1,9 +1,9 @@
-# Problem 1: High-Precision Bond Pricing Engine
+﻿# Problem 1: High-Precision Bond Pricing Engine
 
 **Candidate Name:** Akashkrishna Choudhary
 **Institution & Roll Identifier:** Vellore Institute of Technology Bhopal, 23BCE11110
 **GitHub Repository Link:** https://github.com/DreadVoice/high-precision-bond-engine
-**Target Commit Hash:** 56008e34c81ed3f2ee588dd61350a1d1e67cb960
+**Target Commit Hash:** b466946814c4503c9bd58b23280b172b94d3334b
 **NeoPAT ID:** A3M1R5H7
 
 ## 1. Problem Definition
@@ -34,9 +34,9 @@ a test reruns the browser's sum to 1e-8.
 
 Present value of remaining flows, time in **coupon periods** not years:
 
-`P = Σ cᵢ(1 + y/m)^(−nᵢ)`, `nᵢ` the distance to flow `i` in coupon periods
+`P = Î£ cáµ¢(1 + y/m)^(âˆ’náµ¢)`, `náµ¢` the distance to flow `i` in coupon periods
 
-Regular periods advance `nᵢ` by one, so exponents stay integers and
+Regular periods advance `náµ¢` by one, so exponents stay integers and
 par is bit-exact; an odd period advances it by its measured length in ICMA
 notional periods. In year space a coupon-date settlement discounts by (actual
 days)/365, not 0.5, and par fails in the eighth decimal.
