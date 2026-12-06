@@ -67,8 +67,9 @@ bracket overflowing on 50-year monthly bonds. **283 tests passing.**
 
 ## 6. Empirical Benchmarks & Performance Metrics
 
-From `mvn clean`: **6.6-8.0s** warm, **46-69s** cold; container cold build and
-run **77-121s**, against the 3-minute mandate.
+From `mvn clean`: **6.6-8.0s** warm, **46-69s** cold. Container **39s** once the base
+image is local, **122-140s** genuinely cold on this 1.1 MB/s link, clearing
+the mandate above 0.76 MB/s.
 
 JMH (JDK 26, i5-12500H, 512MB heap), 100,000 bonds, 2.64M flows, forks
 pinned to P-cores: **5.78M valuations/s**, 6.56ns per flow, **8.39x** the

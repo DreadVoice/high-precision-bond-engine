@@ -43,12 +43,25 @@ docker run --rm yubi-bond-engine:1.0.0
 ```
 
 Measured end to end against the 3-minute mandate: **6.6 to 8.0s** from
-`mvn clean` with a populated Maven cache, **46 to 69s** with an empty one, which
-is what a fresh clone pays, and **77 to 121s** for a cold container build plus
-run. The spread is network-bound; `dependency:go-offline` alone accounts for
-about 90% of a cold container build. `make verify-timing` times a cold
-`docker build --no-cache` plus run and fails if it exceeds 180 seconds. Figures
-and method are in `BENCHMARK.md`.
+`mvn clean` with a populated Maven cache and **46 to 69s** with an empty one,
+which is what a fresh clone pays. That is the mandate path, and it needs no
+container.
+
+The container route is **122 to 140s** genuinely cold, measured on a builder
+with an empty content store so the 88.1MB base image really is pulled, against
+the 180-second mandate. That is a margin of 40 to 58s. It is **39s** for
+anyone whose base image is already local. Of the cold figure, 108s is bytes on
+the wire, so the mandate here needs about **0.76 MB/s** sustained and this link
+measured 1.00 to 1.14 MB/s: a link a third slower would miss it, and no change
+to this project would help, because a JDK has to arrive before any of this code
+can compile. On a 100 Mbit/s link the same cold start is about 35s.
+
+On a slow link it can also fail rather than merely be slow, since a long pull
+may outlive Docker Hub's anonymous token. If that happens, use the native path
+above, which needs no registry at all. `make verify-timing` times a cold
+`docker build --no-cache` plus run and fails if it exceeds 180 seconds, though
+note that a `--no-cache` build is not by itself a cold one. Figures, method and
+two retracted earlier measurements are in `BENCHMARK.md`.
 
 The full test suite is a separate command, deliberately:
 
@@ -88,7 +101,7 @@ resolution on the critical path for no evaluation benefit. The suite runs via
 yubi-challenge/
 ├── README.md                  architectural flow and run commands
 ├── SUBMISSION.md              technical write-up
-├── Dockerfile                 multi-stage, base images pinned by digest
+├── Dockerfile                 multi-stage, one base pinned by digest
 ├── Makefile                   run / test / bench / verify-timing / golden
 ├── run.sh, run.ps1, test.sh   Make-free entry points
 ├── pom.xml                    exact versions, enforcer bans dynamic ones

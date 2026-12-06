@@ -697,7 +697,15 @@ Measured in WSL2 Ubuntu, Docker 29.1.3:
 | Container run | 1s |
 | **Fully cold total** | **54s** (mandate: 180s) |
 
-Final image 457MB. Container output is identical to the host run, including
+Final image 211MB, having been 457MB on the Debian bases and 295MB on the
+Alpine ones. Every figure in this subsection predates those moves and the
+removal of `dependency:go-offline`; the current numbers are two subsections
+below. The "fully cold" row is also wrong on its own terms, not merely out of
+date: removing an image and pruning the builder does not evict the base
+layers, so that 53s was a warm pull reported as a cold one. The subsection on
+what a fresh machine pays explains the mechanism and gives the measured size
+of the error.
+Container output is identical to the host run, including
 `GOI-8-2029` pricing to exactly `100.000000`: the par invariant holds across
 build environments, which is the point of pinning the toolchain.
 
@@ -742,12 +750,156 @@ That is also why the figure moves: it tracks network conditions on the day, and
 the earlier 50-54s measurements are not reproducible on the current machine
 state. Nothing in the project got slower.
 
-**The figure quoted in the write-up is therefore 77-121s**, the full observed
-range across eight cold builds including the slow first runs and the pinned
-build below, rather than the best run or the old 52s. The margin to the 180s
-mandate is about 1.5x at the worst observed run and 2.3x at the steady state.
-The right remediation, if that margin ever mattered, is to vendor the
-dependencies or warm a layer cache, not to touch the engine.
+That was the figure quoted in the write-up for some time: **77-121s**, the full
+observed range across eight cold builds rather than the best run or the old
+52s. It also pointed at the wrong two remedies. Vendoring the dependencies or
+warming a layer cache both assume the build needs that tree. It did not.
+
+### Not fetching what the build never needed
+
+`dependency:go-offline` resolves the dependencies and plugins of every
+lifecycle phase. The build stage then ran `package -DskipTests`, which skips
+test *execution* but still *compiles* the tests, so JUnit and the surefire
+provider tree really were required and really were downloaded. Switching to
+`-Dmaven.test.skip=true` skips test compilation too, at which point the build
+needs neither, and `go-offline` and the matching `-o` can go with them. The
+layer caching `go-offline` bought is worth nothing to a reviewer who builds
+once, and cost them the whole tree.
+
+Three `--no-cache` builds plus run, base images present, measured on the
+Windows host with Docker 29.6.1:
+
+| Stage of this work | Build plus run |
+|---|---|
+| As previously committed | 91s |
+| `go-offline` removed, Debian base images | 25s, 28s, 32s |
+| `go-offline` removed, Alpine base images | 29s, 29s, 44s |
+
+So **29-44s** is the current quoted range, against a 180s mandate. The Alpine
+rows are not slower than the Debian ones in any way the run-to-run spread can
+distinguish; the 44s is the middle run of three, not the first, so it is noise
+rather than a warm-up artefact.
+
+### What a reviewer on a fresh machine actually pays
+
+This subsection was wrong twice before this revision. The figures below come
+from an independent measurement pass against the committed Dockerfile: an
+agent given that file and a stopwatch, denied this one and told none of the
+numbers in it, so that its results could not be anchored to the claims they
+were replacing.
+
+| Scenario | Build | Run | Total | Basis |
+|---|---|---|---|---|
+| Base image already local | 37.9s | 1.0s | **38.9s** | measured |
+| Genuinely cold, isolated builder | 120.8s, 138.8s | 1.0s | **121.8-139.8s** | measured, 2 timed runs |
+| Genuinely cold, default builder | | | **116-134s** | derived, below |
+
+So a cold start clears the 180s mandate with a measured margin of **40 to 58s**,
+22 to 32% headroom, and that is the figure the write-up quotes. The derived row
+removes an artefact of how the cold runs had to be obtained: an isolated
+builder exports to OCI format and reimports, 4.9-6.5s, where the default
+builder does it in 0.3s. Subtracting 5.5s is arithmetic on measured inputs, not
+a measurement, and is labelled accordingly.
+
+Per-step, from `--progress=plain` across three cold builds:
+
+| Step | Seconds | What it is |
+|---|---|---|
+| `FROM` base pull, 88.1MB | 77.5, 78.0, 91.8 | network; extraction is 0.6s of it |
+| registry manifest fetch | 2.5-2.8 | network, latency-bound |
+| Maven 3.9.9 tarball, 9.1MB | 9.1, 11.4, 17.8 | network |
+| `mvn package` | 23.7, 25.5, 33.0 | Central, then javac and jar |
+| context, `COPY`, `WORKDIR` | ~0.3 | |
+
+The base pull is **57 to 66% of the wall clock** and is pure network: the
+84.26MB layer took 77.4s to arrive and 0.5s to extract. The split of
+`mvn package` between downloading and compiling was not measured, because
+`-ntp` suppresses the transfer lines, and no figure is offered for it.
+
+What must be fetched, computed from manifests and from the build stage's own
+`~/.m2` rather than inferred from timings:
+
+| Item | Bytes | Basis |
+|---|---|---|
+| base image, pulled once for both stages | 88,125,380 | amd64 manifest |
+| Maven 3.9.9 tarball | 9,102,945 | measured by `curl` |
+| Maven Central artifacts, 61 jars of 485 files | 21,593,953 | on-disk `.m2`, derived |
+| **total** | **118,822,278** | |
+
+Measured link throughput is **1.00 to 1.14 MB/s**, from a Docker Hub blob
+fetched by digest, the Apache tarball, and the `FROM` step timings themselves.
+118.8MB at 1.1 MB/s is 108s of pure transfer against a 121-139s total, which
+leaves 13-31s of local work and makes the decomposition internally consistent.
+Holding that local work fixed, the mandate requires **0.76 MB/s** sustained,
+so **a link a third slower than this one fails it** with nothing about the
+build changed. On a 100 Mbit/s link the same cold start is about 35s. The
+timing is therefore as much a property of the connection as of the project,
+which is why `./run.sh` stays the documented primary entry point: it needs no
+registry at all.
+
+Two numbers here are softer than the rest. The Maven Central total is on-disk
+apparent size treated as transferred bytes, including about 7kB of locally
+written `.repositories` files, so it slightly overstates. And Docker Hub's edge
+had been warmed by earlier fetches of the same blob, which biases the cold
+totals down; the effect looks small, since the very first fetch was the
+*fastest* of four and the slowest came later, the opposite of a warming trend,
+but it is not zero and is not quantified.
+
+There is also a failure mode, which on a slow link matters more than the
+slowness. The pull can outlive Docker Hub's anonymous token: one attempt
+downloaded for 201.5s, reported `Pull complete` on every layer, then failed
+outright with a TLS handshake timeout while re-fetching that token, discarding
+all of it. Another had BuildKit wedge a layer stream at 0.0032 MB/s for 331s
+while `curl` fetched the same blob by digest in 21.1s, a 290x gap that is a
+connection-level hang rather than bandwidth. Those were on the 271.7MB
+two-base stack; the independent pass on the 88.1MB single base saw 11
+operations succeed and none fail. That is not evidence the mode is gone, only
+that it is rarer when the transfer is a third as long, and no failure rate is
+quoted from either sample. The retry settings in `.mvn/maven.config` apply to
+Maven's HTTP client and do nothing for Docker's registry client, so if a pull
+does fail, use the native path.
+
+### Two retracted measurements, and what they have in common
+
+Two claims in earlier revisions of this section were wrong, and both failed the
+same way.
+
+The first said the cold start was a bandwidth threshold of about 1.8 MB/s,
+supported by the assertion that the first build "took over 600s, almost all of
+it pulling 358MB at roughly 0.75 MB/s". The 600s was a tool timeout rather
+than a measured duration, the split into pull versus build was a guess, and
+the rate was the one divided by the other and presented as measured. The
+conclusion was approximately right for the stack it described, whose
+threshold really was about 1.75 MB/s, but it was reached by arithmetic on
+invented inputs. The single-base image since adopted moved the threshold to
+0.76 MB/s, which is why the mandate is now met rather than missed.
+
+The second was the correction to that, which claimed **32s** fully cold and no
+threshold at all, supported by a link measurement of 27.9 MB/s. Both were
+artefacts of the same mistake: `docker rmi` does not evict a base image's
+blobs on Docker Desktop. After removing the pinned bases, `docker buildx du`
+still lists their layers by exact size, and a subsequent `docker pull` returns
+in seconds while still printing `Status: Downloaded newer image`. The
+independent pass quantified what that costs: with the base absent from
+`docker images` and `--no-cache` passed, the build took **37.9s** and the
+`FROM` step reported `DONE 0.0s` having pulled zero bytes, against a true cold
+figure of 121-139s. The naive protocol understates by **3.4x**, and 37.9s is
+perfectly plausible as a legitimate sub-180s result, which is exactly why it
+was believed. One detail of the original diagnosis was wrong: the retained
+layers show `Reclaimable: false` only while an image still references them,
+and `true` once nothing does. Either way the bytes are on disk and get used.
+The genuinely cold figures above were obtained instead on throwaway
+`docker-container` buildx builders, each verified at `Total: 0B` before use,
+which cannot see Docker Desktop's image store, rather than by pruning it.
+
+So the first claim guessed, and the second measured the wrong thing
+confidently. Both were internally consistent, which is exactly why neither was
+caught by re-reading it. The figures in the subsection above are labelled by
+basis, measured or calculated, for that reason, and the ones that remain
+uncertain say so: how much Docker Hub edge warmth flatters all of these is not
+established and is not given a number, and the genuinely-cold total is a
+calculation because an isolated builder, which would have measured it, was not
+available.
 
 ### Determinism across build environments
 
@@ -758,7 +910,7 @@ consistent one. Three independent environments were run against the same inputs:
 | Environment | OS | JDK | `valuations.json` sha256 |
 |---|---|---|---|
 | Host | Windows 11 | 26 (build 26+35-2893) | `a69a7268...dcdc3b73c` |
-| Container | Linux (Temurin base) | 21.0.13.1+2 | `a69a7268...dcdc3b73c` |
+| Container | Linux (musl, Liberica) | 21.0.13.1+5 | `a69a7268...dcdc3b73c` |
 | WSL2, native | Ubuntu 26.04 | 21.0.13.1+2 | `a69a7268...dcdc3b73c` |
 
 All three produce
@@ -790,27 +942,53 @@ listing says nothing about the recorded git mode. The executable bit set by
 `git update-index --chmod=+x` is proved only by CI checking the tree out on a
 clean Ubuntu runner, which is what caught the original exit 126.
 
-### Base images pinned by digest
+### One base image, pinned by digest
 
 Both `FROM` lines originally named mutable tags, `maven:3.9.9-eclipse-temurin-21`
 and `eclipse-temurin:21-jre`. A tag is a moving pointer, so the same Dockerfile
 could build against a different JDK patch next week while the write-up claimed a
-reproducible toolchain. Both are now pinned to the digest they resolved to, with
-the tag kept alongside for readability:
+reproducible toolchain. The stack went from those two Debian images to two
+Alpine ones, and then to a single image used by both stages:
+
+| Stack | What a fresh machine pulls | Final image |
+|---|---|---|
+| `maven:21` plus `temurin:21-jre` | 358MB | 457MB |
+| the Alpine variants of both | 271.7MB | 295MB |
+| one `liberica-openjdk-alpine-musl:21` | 88.1MB | 211MB |
 
 | Stage | Tag | Digest |
 |---|---|---|
-| build | `maven:3.9.9-eclipse-temurin-21` | `sha256:3a4ab3276a087bf276f79cae96b1af04f53731bec53fb2e651aca79e4b10211e` |
-| runtime | `eclipse-temurin:21-jre` | `sha256:6685f53f44eb3e4878625c6995e05384066e9d400df2eb18fcc7888740492ec7` |
+| build and runtime | `bellsoft/liberica-openjdk-alpine-musl:21` | `sha256:2ca723ca0fca65e94663e5cfed019356b34a0c50d51f97e728352f0be5c14835` |
+
+Two changes compound here. The Temurin pair shared no layer digest despite both
+being Alpine builds of the same JDK major, so their cost was fully additive;
+naming one image for both stages makes the second stage's base free, because it
+is already local by the time BuildKit reaches it. And Liberica's Alpine musl
+image is 88.1MB against Temurin's 186.4MB for the build image alone, because it
+ships a musl-linked JDK on a bare Alpine root rather than a glibc JDK plus a
+compatibility layer. Maven is no longer inherited from a base image, so the
+build stage fetches the 3.9.9 binary tarball from `archive.apache.org` and
+checks it against its published SHA-512 before unpacking.
+
+Using a JDK rather than a JRE at runtime costs about 120MB of local disk and
+nothing over the wire, since the layers are already there. `jlink` would reclaim
+most of it, and `jdeps --print-module-deps` confirms the engine needs only
+`java.base`, but this image ships no `jmods/`, so a custom runtime would need a
+second base pulled solely to build it. That trades the saving for the cost it
+was meant to avoid.
 
 Verified by a cold `--no-cache` build against the pinned Dockerfile: the runtime
-reports Temurin 21.0.13.1+2 and `valuations.json` still hashes to
+reports Liberica 21.0.13.1+5-LTS and `valuations.json` still hashes to
 `a69a7268a8c55f5f1782bd2982bf40809c342a8f8ab63a0e59e2d05dcdc3b73c`, the golden
-hash. That build took 121s, again the first of a series and again consistent with
-the network-bound picture above rather than with anything the pinning changed.
+hash. The container reproduces that hash for the same reason the host does: the
+image's `CMD` is exactly the command `make golden` hashes, so the check is the
+real comparison rather than a weaker one that happens to agree. Moving from
+glibc Temurin to musl Liberica changes nothing the engine can observe, and that
+was checked by running both and comparing the hashes rather than assumed.
 
-Note that a re-pull on a slower network would add to the 53s figure, and
-`./run.sh` (no container) remains the documented primary entry point. Its own
+What a machine that has never pulled the base actually pays is measured in
+the subsection on a fresh machine above, not here; `./run.sh` (no container)
+remains the documented primary entry point. Its own
 timing is split by cache state in the next section, because the single figure
 the write-up used to quote was measured on a warm Maven cache and understated
 what a fresh clone pays.
